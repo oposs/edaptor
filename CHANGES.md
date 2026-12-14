@@ -11,6 +11,7 @@ All notable changes to eDAPtor are documented here. The format follows
 ### Changed
 
 ### Fixed
+- **The terminal cursor stayed hidden after quitting eDAPtor.** The shell prompt had no visible cursor until `reset` or a new terminal. eDAPtor now shows the cursor again when it exits. (#46)
 - **Escape on the objectClass row of a form opened the "Object classes" picker, and a following Enter added `account` to the entry.** Escape and keys held with Alt or Ctrl no longer open the picker. The picker refuses a structural class that is not on the chain of the entry's structural classes, puts it back in "Available" and says why under the columns. (#51)
 - **In a new-entry form, classes added or removed in the "Object classes" picker were not saved.** The new entry was always written with the profile's classes. It is now written with the classes the picker shows. (#51)
 - **In the "Select gidNumber" popup, a group picked with the mouse was not saved.** The input line kept the old number, so OK left the field at the old group. A click on a group, or a drag to it, now fills the input line, the same as the arrow keys do; a click on the group that is already highlighted picks it too. (#47)

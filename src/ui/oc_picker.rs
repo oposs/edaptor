@@ -114,8 +114,6 @@ pub(crate) struct ObjectClassPicker {
     accepted: Vec<ShuttleRow>,
     /// One-line notice under the columns: says why a move was refused.
     notice_id: ViewId,
-    /// The text last put into the notice row.
-    notice: String,
 }
 
 impl ObjectClassPicker {
@@ -212,14 +210,18 @@ impl ObjectClassPicker {
             seeded: false,
             accepted: Vec::new(),
             notice_id,
-            notice: String::new(),
         }
     }
 
     /// Test seam: the notice row's text.
     #[cfg(test)]
     fn notice_for_test(&mut self) -> String {
-        self.notice.clone()
+        self.dlg
+            .child_mut(self.notice_id)
+            .and_then(|v| v.as_any_mut())
+            .and_then(|a| a.downcast_mut::<tv::ParamText>())
+            .map(|t| t.text().to_string())
+            .expect("the notice row must be reachable")
     }
 
     /// Test seam: whether `key` is shown in the Available column.
@@ -315,9 +317,8 @@ impl ObjectClassPicker {
             .and_then(|v| v.as_any_mut())
             .and_then(|a| a.downcast_mut::<tv::ParamText>())
         {
-            t.set_text(notice.clone());
+            t.set_text(notice);
         }
-        self.notice = notice;
     }
 
     /// Seed on first open: publish the active rows, fill the Available column, and
