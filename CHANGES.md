@@ -11,6 +11,8 @@ All notable changes to eDAPtor are documented here. The format follows
 ### Changed
 
 ### Fixed
+- **In the "Select gidNumber" popup, a group picked with the mouse was not saved.** The input line kept the old number, so OK left the field at the old group. A click on a group, or a drag to it, now fills the input line, the same as the arrow keys do; a click on the group that is already highlighted picks it too. (#47)
+- **When creating an entry, a profile or container picked by dragging the mouse was ignored.** The "New" dialogs kept the row that was highlighted before the drag. They now use the row the drag ends on.
 
 ## 1.9.0 - 2026-11-02
 ### New

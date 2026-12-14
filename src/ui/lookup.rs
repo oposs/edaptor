@@ -258,6 +258,17 @@ impl LookupDialog {
         }
     }
 
+    /// True for a mouse press inside the candidate list. Positions reaching
+    /// this dialog are already dialog-local, like the list's bounds.
+    fn is_click_on_list(&mut self, ev: &Event) -> bool {
+        let Event::MouseDown(me) = ev else {
+            return false;
+        };
+        self.dlg
+            .child_mut(self.list_id)
+            .is_some_and(|l| l.state().get_bounds().contains(me.position))
+    }
+
     fn current_input(&mut self) -> String {
         match self.dlg.child_mut(self.input_id).and_then(|v| v.value()) {
             Some(FieldValue::Text(s)) => s,
@@ -367,6 +378,11 @@ impl View for LookupDialog {
         // LIST_ITEM_SELECTED is broadcast by the ListBox when the user commits to
         // a row (Enter / Space / double-click). Intercept it to pick the row and
         // prevent the dialog from treating it as OK.
+        let list_focused = matches!(
+            ev,
+            Event::Broadcast { command, source }
+                if *command == Command::LIST_ITEM_FOCUSED && *source == Some(self.list_id)
+        );
         let list_selected = matches!(
             ev,
             Event::Broadcast { command, source }
@@ -393,6 +409,21 @@ impl View for LookupDialog {
                 list.handle_event(ev, ctx);
             }
             self.mirror_focused(ctx);
+        } else if self.is_click_on_list(ev) {
+            // A click on the list fills the input with the clicked row, also
+            // when that row already had the focus (no LIST_ITEM_FOCUSED then):
+            // after typing a query, clicking the highlighted row picks it.
+            self.dlg.handle_event(ev, ctx);
+            self.mirror_focused(ctx);
+        } else if list_focused {
+            // The user moved the list's focus by mouse (click or drag) or by the
+            // scroll bar. Copy the row into the input, or OK would commit the
+            // old value (#47). A drag reaches the list through the mouse-track
+            // capture, past this dialog, so this broadcast is the only signal.
+            // Focus changes made here (`new_list`, `set_value_ctx`) do not
+            // fire it, so a typed query is never overwritten.
+            self.mirror_focused(ctx);
+            ev.clear();
         } else {
             self.dlg.handle_event(ev, ctx);
         }
@@ -611,6 +642,188 @@ mod dialog_tests {
             dlg.list_text_for_test().len(),
             2,
             "rows come from the server's answer, not from local narrowing"
+        );
+    }
+
+    /// Deliver the broadcasts a step queued (as the pump would) back to the dialog.
+    fn deliver(dlg: &mut LookupDialog, out: &mut VecDeque<Event>) {
+        let queued: Vec<Event> = out.drain(..).collect();
+        let mut timers = TimerQueue::new();
+        let mut deferred: Vec<Deferred> = Vec::new();
+        let mut ctx = tvision_rs::Context::new(out, &mut timers, 0, &mut deferred);
+        for mut ev in queued {
+            if matches!(ev, Event::Broadcast { .. }) {
+                dlg.handle_event(&mut ev, &mut ctx);
+            }
+        }
+    }
+
+    fn tick(dlg: &mut LookupDialog, ctx: &mut tvision_rs::Context) {
+        let mut ev = Event::Broadcast {
+            command: crate::ui::REFRESH,
+            source: None,
+        };
+        dlg.handle_event(&mut ev, ctx);
+    }
+
+    /// A fresh dialog seeded with "100", candidates loaded, queue drained.
+    fn opened_dialog() -> (LookupDialog, crate::ui::Shared, VecDeque<Event>) {
+        let shared = shared_with_candidates(vec![("100", "users"), ("5000", "staff")]);
+        let mut dlg = LookupDialog::new(test_binding(), "100".into(), shared.clone());
+        let mut out = VecDeque::new();
+        {
+            let mut timers = TimerQueue::new();
+            let mut deferred: Vec<Deferred> = Vec::new();
+            let mut ctx = tvision_rs::Context::new(&mut out, &mut timers, 0, &mut deferred);
+            dlg.reset_current(&mut ctx);
+            tick(&mut dlg, &mut ctx);
+        }
+        out.clear();
+        (dlg, shared, out)
+    }
+
+    /// Run one event through `f`, then deliver the broadcasts it queued.
+    fn step(
+        dlg: &mut LookupDialog,
+        out: &mut VecDeque<Event>,
+        f: impl FnOnce(&mut LookupDialog, &mut tvision_rs::Context),
+    ) {
+        {
+            let mut timers = TimerQueue::new();
+            let mut deferred: Vec<Deferred> = Vec::new();
+            let mut ctx = tvision_rs::Context::new(out, &mut timers, 0, &mut deferred);
+            f(dlg, &mut ctx);
+        }
+        deliver(dlg, out);
+    }
+
+    /// #47: a mouse click on another candidate must stage that candidate, so OK
+    /// commits it. The dialog is never inserted into an owner here, so its bounds
+    /// stay as constructed and the list sits at `Rect::new(2, 4, 62, 18)`: a
+    /// `MouseDown` at dialog-local `(3, 5)` is list-local `(1, 1)`, the second row.
+    #[test]
+    fn mouse_click_on_other_candidate_stages_it() {
+        let (mut dlg, shared, mut out) = opened_dialog();
+        step(&mut dlg, &mut out, |dlg, ctx| {
+            let mut ev = Event::MouseDown(tvision_rs::MouseEvent {
+                position: tvision_rs::Point::new(3, 5),
+                ..Default::default()
+            });
+            dlg.handle_event(&mut ev, ctx);
+        });
+        // A results broadcast arriving after the click must not undo it.
+        step(&mut dlg, &mut out, tick);
+
+        assert_eq!(dlg.current_input(), "5000 (staff)");
+        assert_eq!(
+            shared.borrow().staged_commit,
+            Some(CommitOutcome::SetValues(vec!["5000".to_string()])),
+            "the clicked candidate must be what OK commits"
+        );
+    }
+
+    /// #47: press on one row, drag to another, release. The drag reaches the
+    /// list through the mouse-track capture, not through the dialog, so it is
+    /// sent straight to the list here; the row it ends on must be staged.
+    #[test]
+    fn mouse_drag_to_other_candidate_stages_it() {
+        let (mut dlg, shared, mut out) = opened_dialog();
+        let list_id = dlg.list_id;
+        step(&mut dlg, &mut out, |dlg, ctx| {
+            let mut ev = Event::MouseDown(tvision_rs::MouseEvent {
+                position: tvision_rs::Point::new(3, 4),
+                ..Default::default()
+            });
+            dlg.handle_event(&mut ev, ctx);
+        });
+        assert_eq!(dlg.current_input(), "100 (users)", "press on the first row");
+        step(&mut dlg, &mut out, |dlg, ctx| {
+            let list = dlg.dlg.child_mut(list_id).expect("list");
+            // List-local coordinates, as the capture delivers them.
+            let mut ev = Event::MouseMove(tvision_rs::MouseEvent {
+                position: tvision_rs::Point::new(1, 1),
+                ..Default::default()
+            });
+            list.handle_event(&mut ev, ctx);
+            let mut ev = Event::MouseUp(tvision_rs::MouseEvent {
+                position: tvision_rs::Point::new(1, 1),
+                ..Default::default()
+            });
+            list.handle_event(&mut ev, ctx);
+        });
+        assert_eq!(dlg.current_input(), "5000 (staff)");
+        assert_eq!(
+            shared.borrow().staged_commit,
+            Some(CommitOutcome::SetValues(vec!["5000".to_string()])),
+        );
+    }
+
+    /// After typing a query, a click on the row that already has the focus
+    /// picks it, although the focus does not move.
+    #[test]
+    fn click_on_already_focused_row_picks_it() {
+        let (mut dlg, shared, mut out) = opened_dialog();
+        step(&mut dlg, &mut out, |dlg, ctx| {
+            dlg.set_input("us", ctx);
+            let mut ev = Event::Broadcast {
+                command: tvision_rs::Command::custom("test.tick"),
+                source: None,
+            };
+            dlg.handle_event(&mut ev, ctx);
+        });
+        assert_eq!(shared.borrow().staged_commit, None, "no number typed yet");
+        step(&mut dlg, &mut out, |dlg, ctx| {
+            // Dialog-local (3, 4) is list-local (1, 0): the first, focused row.
+            let mut ev = Event::MouseDown(tvision_rs::MouseEvent {
+                position: tvision_rs::Point::new(3, 4),
+                ..Default::default()
+            });
+            dlg.handle_event(&mut ev, ctx);
+        });
+        assert_eq!(dlg.current_input(), "100 (users)");
+        assert_eq!(
+            shared.borrow().staged_commit,
+            Some(CommitOutcome::SetValues(vec!["100".to_string()])),
+        );
+    }
+
+    /// New search results (the list is refilled and re-focused by the dialog
+    /// itself) must not overwrite what the user typed.
+    #[test]
+    fn new_results_do_not_overwrite_typed_text() {
+        let (mut dlg, _shared, mut out) = opened_dialog();
+        step(&mut dlg, &mut out, |dlg, ctx| {
+            dlg.set_input("sta", ctx);
+            let mut ev = Event::Broadcast {
+                command: tvision_rs::Command::custom("test.tick"),
+                source: None,
+            };
+            dlg.handle_event(&mut ev, ctx);
+        });
+        step(&mut dlg, &mut out, tick);
+        assert_eq!(dlg.current_input(), "sta");
+    }
+
+    /// #47: arrowing to another candidate stages it, also after a results
+    /// broadcast arrives.
+    #[test]
+    fn arrow_to_other_candidate_stages_it() {
+        let shared = shared_with_candidates(vec![("100", "users"), ("5000", "staff")]);
+        let mut dlg = LookupDialog::new(test_binding(), "100".into(), shared.clone());
+        let mut out = VecDeque::new();
+        let mut timers = TimerQueue::new();
+        let mut deferred: Vec<Deferred> = Vec::new();
+        let mut ctx = tvision_rs::Context::new(&mut out, &mut timers, 0, &mut deferred);
+        dlg.reset_current(&mut ctx);
+        tick(&mut dlg, &mut ctx);
+
+        let mut ev = Event::KeyDown(tvision_rs::KeyEvent::from(Key::Down));
+        dlg.handle_event(&mut ev, &mut ctx);
+        tick(&mut dlg, &mut ctx);
+
+        assert_eq!(
+            shared.borrow().staged_commit,
+            Some(CommitOutcome::SetValues(vec!["5000".to_string()])),
         );
     }
 
