@@ -342,6 +342,29 @@ impl SchemaModel {
         )
     }
 
+    /// Two STRUCTURAL classes in `ocs` that do not share a SUP chain (neither
+    /// is a superclass of the other), as `(first, second)` in `ocs` order. An
+    /// entry may hold only one structural chain, so the server rejects such a
+    /// set. `None` when the structural classes form one chain (or there are
+    /// fewer than two). Unknown classes are ignored.
+    pub fn unrelated_structurals(&self, ocs: &[String]) -> Option<(String, String)> {
+        let structurals: Vec<&String> = ocs.iter().filter(|o| self.is_structural(o)).collect();
+        for (i, a) in structurals.iter().enumerate() {
+            let a_sup = self.superclasses(a);
+            for b in &structurals[i + 1..] {
+                if a.eq_ignore_ascii_case(b) {
+                    continue;
+                }
+                let related = a_sup.contains(&b.to_lowercase())
+                    || self.superclasses(b).contains(&a.to_lowercase());
+                if !related {
+                    return Some(((*a).clone(), (*b).clone()));
+                }
+            }
+        }
+        None
+    }
+
     /// All known objectClass primary names, sorted case-insensitively.
     /// Used to seed the objectClass picker candidate list.
     pub fn object_class_names(&self) -> Vec<String> {
@@ -659,6 +682,28 @@ mod tests {
         assert_eq!(
             m.structural_class(&strings(&["groupOfNames", "person"])),
             Some("groupOfNames".to_string())
+        );
+    }
+
+    #[test]
+    fn unrelated_structurals_flags_a_second_structural_chain() {
+        let m = SchemaModel::from_raw(&structural_raw());
+        // One chain (plus an auxiliary): fine.
+        assert_eq!(
+            m.unrelated_structurals(&strings(&[
+                "top",
+                "person",
+                "organizationalPerson",
+                "inetOrgPerson",
+                "posixAccount"
+            ])),
+            None
+        );
+        assert_eq!(m.unrelated_structurals(&strings(&["top"])), None);
+        // A second, unrelated structural class is reported in entry order.
+        assert_eq!(
+            m.unrelated_structurals(&strings(&["top", "inetOrgPerson", "groupOfNames"])),
+            Some(("inetOrgPerson".to_string(), "groupOfNames".to_string()))
         );
     }
 }

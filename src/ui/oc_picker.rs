@@ -109,6 +109,13 @@ pub(crate) struct ObjectClassPicker {
     /// a `Context`, only available once the modal is inserted).
     seed_selected: Vec<ShuttleRow>,
     seeded: bool,
+    /// The last accepted Active set. A move that would give the entry a second,
+    /// unrelated STRUCTURAL class is undone back to this set.
+    accepted: Vec<ShuttleRow>,
+    /// One-line notice under the columns: says why a move was refused.
+    notice_id: ViewId,
+    /// The text last put into the notice row.
+    notice: String,
 }
 
 impl ObjectClassPicker {
@@ -149,6 +156,17 @@ impl ObjectClassPicker {
             /* find */ FindMode::Filter,
         );
         let shuttle_id = dlg.insert_child(Box::new(shuttle));
+
+        // The spacer row between the columns and OK/Cancel carries a notice when
+        // a move is refused. It tracks the bottom edge and the width on resize.
+        let mut notice = tv::ParamText::new(Rect::new(2, 21, 70, 22));
+        notice.state_mut().grow_mode = tv::GrowMode {
+            lo_y: true,
+            hi_y: true,
+            hi_x: true,
+            ..Default::default()
+        };
+        let notice_id = dlg.insert_child(Box::new(notice));
 
         let button_ids = dlg.button_row(
             &[
@@ -192,7 +210,24 @@ impl ObjectClassPicker {
             all_rows,
             seed_selected,
             seeded: false,
+            accepted: Vec::new(),
+            notice_id,
+            notice: String::new(),
         }
+    }
+
+    /// Test seam: the notice row's text.
+    #[cfg(test)]
+    fn notice_for_test(&mut self) -> String {
+        self.notice.clone()
+    }
+
+    /// Test seam: whether `key` is shown in the Available column.
+    #[cfg(test)]
+    fn avail_contains_for_test(&mut self, key: &str) -> bool {
+        self.shuttle_mut()
+            .map(|sh| sh.avail_text().iter().any(|s| s.eq_ignore_ascii_case(key)))
+            .unwrap_or(false)
     }
 
     /// The embedded `Shuttle`, downcast out of the dialog's children.
@@ -242,11 +277,55 @@ impl ObjectClassPicker {
             Some(CommitOutcome::SetValuesThenResyncSchema(committed));
     }
 
+    /// Undo the last move when it left two STRUCTURAL classes without a common
+    /// SUP chain in the Active set, and say why in the notice row. An accepted
+    /// move clears the notice and becomes the new undo point.
+    fn guard_structural(&mut self, ctx: &mut Context) {
+        let current: Vec<ShuttleRow> = match self.shuttle_mut() {
+            Some(sh) => sh.selected().to_vec(),
+            None => return,
+        };
+        let keys: Vec<String> = current.iter().map(|r| r.key.clone()).collect();
+        let clash = self
+            .shared
+            .borrow()
+            .read_flow
+            .schema()
+            .unrelated_structurals(&keys);
+        let notice = match clash {
+            None => {
+                self.accepted = current;
+                String::new()
+            }
+            Some((a, b)) => {
+                // Name the class that was just added; the other one was there.
+                let was_there =
+                    |k: &str| self.accepted.iter().any(|r| r.key.eq_ignore_ascii_case(k));
+                let (added, other) = if was_there(&a) { (b, a) } else { (a, b) };
+                let restore = self.accepted.clone();
+                if let Some(sh) = self.shuttle_mut() {
+                    sh.set_selected(restore, ctx);
+                }
+                format!("Not added: {added} is a structural class unrelated to {other}.")
+            }
+        };
+        if let Some(t) = self
+            .dlg
+            .child_mut(self.notice_id)
+            .and_then(|v| v.as_any_mut())
+            .and_then(|a| a.downcast_mut::<tv::ParamText>())
+        {
+            t.set_text(notice.clone());
+        }
+        self.notice = notice;
+    }
+
     /// Seed on first open: publish the active rows, fill the Available column, and
     /// stage the current active set.
     fn seed(&mut self, ctx: &mut Context) {
         self.seeded = true;
         let seed = std::mem::take(&mut self.seed_selected);
+        self.accepted = seed.clone();
         if let Some(sh) = self.shuttle_mut() {
             sh.set_selected(seed, ctx);
         }
@@ -306,7 +385,10 @@ impl View for ObjectClassPicker {
         if changed {
             // A class was (un)ticked: rebuild Available = candidates minus the new
             // active set, and restage. (A locked STRUCTURAL row is rejected by the
-            // Shuttle before it ever broadcasts, so no special-casing.)
+            // Shuttle before it ever broadcasts, so no special-casing.) A second,
+            // unrelated STRUCTURAL class is refused here: the server rejects such
+            // an entry, and the add would otherwise go unnoticed (#51).
+            self.guard_structural(ctx);
             self.refresh_available(ctx);
             self.update_staged();
         }
@@ -327,6 +409,7 @@ mod tests {
                 "( 2.5.6.0 NAME 'top' ABSTRACT MUST objectClass )".into(),
                 "( 2.5.6.6 NAME 'person' SUP top STRUCTURAL MUST ( sn $ cn ) )".into(),
                 "( 2.5.6.7 NAME 'organizationalPerson' SUP person STRUCTURAL )".into(),
+                "( 0.9.2342.19200300.100.4.5 NAME 'account' SUP top STRUCTURAL )".into(),
             ],
             attribute_types: vec![
                 "( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )".into()
@@ -496,6 +579,58 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_structural_class_is_refused_with_a_notice() {
+        // #51: `account` (STRUCTURAL, SUP top) next to `person` is a second
+        // structural chain the server would reject. The move is undone and the
+        // notice row says why; a related class still goes in and clears it.
+        let sh = shared();
+        let mut view = build_view(&sh, &["top", "person"]);
+        let mut out = std::collections::VecDeque::new();
+        let mut timers = tv::timer::TimerQueue::new();
+        let mut deferred: Vec<Deferred> = Vec::new();
+        with_ctx(&mut out, &mut timers, &mut deferred, |ctx| {
+            view.reset_current(ctx)
+        });
+        let p = picker_mut(&mut view);
+        with_ctx(&mut out, &mut timers, &mut deferred, |ctx| {
+            highlight_avail_by_label(p, "account", ctx)
+        });
+        press_and_settle(p, Key::Insert, &mut out, &mut timers, &mut deferred);
+        let v = staged(&sh);
+        assert!(
+            !v.iter().any(|s| s.eq_ignore_ascii_case("account")),
+            "an unrelated structural class must not be staged, got {v:?}"
+        );
+        assert!(
+            !p.shuttle_mut()
+                .expect("shuttle")
+                .selected()
+                .iter()
+                .any(|r| r.key.eq_ignore_ascii_case("account")),
+            "the refused class must leave the Active column"
+        );
+        assert!(
+            p.avail_contains_for_test("account"),
+            "the refused class must be back in Available"
+        );
+        let notice = p.notice_for_test();
+        assert!(
+            notice.contains("account") && notice.contains("person"),
+            "notice must name both classes, got {notice:?}"
+        );
+
+        // A class on the same chain is accepted and clears the notice.
+        with_ctx(&mut out, &mut timers, &mut deferred, |ctx| {
+            highlight_avail_by_label(p, "organizationalPerson", ctx)
+        });
+        press_and_settle(p, Key::Insert, &mut out, &mut timers, &mut deferred);
+        assert!(staged(&sh)
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case("organizationalPerson")));
+        assert_eq!(p.notice_for_test(), "");
+    }
+
+    #[test]
     fn session_added_structural_class_can_be_removed() {
         let sh = shared();
         // person (STRUCTURAL) is the only originally-active class → locked.
@@ -628,8 +763,8 @@ mod tests {
                 p.shuttle_mut().expect("shuttle").selected().is_empty(),
                 "Active column must be empty before reset_current"
             );
-            // All three schema classes are tracked as candidates.
-            assert_eq!(p.all_rows.len(), 3, "all 3 candidates tracked");
+            // All four schema classes are tracked as candidates.
+            assert_eq!(p.all_rows.len(), 4, "all 4 candidates tracked");
         }
         assert!(sh.borrow().staged_commit.is_none());
 

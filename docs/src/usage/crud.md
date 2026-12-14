@@ -49,7 +49,9 @@ drive whichever list is focused. Typing while the available list is focused
 filters it in place (incremental find; Backspace widens, Esc clears). STRUCTURAL
 classes that were already on the entry are shown locked (marked `*`) and cannot
 be removed; a structural class you add during this edit can still be removed
-again. Press the **OK** button to confirm, or the **Cancel** button to close the
+again. A structural class that is not on the chain of the active ones (for
+example `account` next to `person`) is refused, and the line under the columns
+says why. Press the **OK** button to confirm, or the **Cancel** button to close the
 editor without committing. The form immediately
 updates: new MUST/MAY fields appear for
 added classes, and any attribute no longer permitted by the remaining classes is
