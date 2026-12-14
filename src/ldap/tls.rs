@@ -50,6 +50,12 @@ pub fn build_settings(server: &ServerConfig) -> Result<LdapConnSettings> {
                 .add(cert)
                 .with_context(|| format!("adding CA cert {}", ca_path.display()))?;
         }
+        // rustls 0.23.49 deprecates the implicit builder, and 0.23.48 the ring
+        // provider behind it, for lacking post-quantum key exchange. We stay on
+        // ring (ldap3's only provider here; aws-lc-rs needs a C toolchain and
+        // CMake and is unproven on illumos), so silence the warning rather than
+        // fail `clippy -D warnings` on the next rustls bump.
+        #[allow(deprecated)]
         let config = ClientConfig::builder()
             .with_root_certificates(store)
             .with_no_client_auth();
