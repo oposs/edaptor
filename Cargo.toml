@@ -45,6 +45,11 @@ tvision-rs = { version = "0.18.0", default-features = false }
 [dev-dependencies]
 tempfile = "3"
 
+# TEMPORARY: develop against the local tvision-rs checkout (LIST_ITEM_FOCUSED).
+# Remove once the tvision-rs release is out and the requirement above is bumped.
+[patch.crates-io]
+tvision-rs = { path = "../rstv" }
+
 [[bin]]
 name = "edaptor"
 path = "src/main.rs"

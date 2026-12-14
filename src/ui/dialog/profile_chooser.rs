@@ -263,6 +263,56 @@ mod tests {
         );
     }
 
+    /// A press-drag-release reaches the list through the mouse-track capture,
+    /// past this dialog. The list's `LIST_ITEM_FOCUSED` broadcast must still
+    /// stage the row the drag ended on.
+    #[test]
+    fn mouse_drag_to_second_row_stages_it() {
+        use tvision_rs::Deferred;
+        let sh = shared();
+        let (mut view, _id) = build(vec!["People".to_string(), "Groups".to_string()], sh.clone());
+        let mut out = std::collections::VecDeque::new();
+        let mut timers = tv::timer::TimerQueue::new();
+        let mut deferred: Vec<Deferred> = Vec::new();
+        {
+            let mut ctx = make_ctx(&mut out, &mut timers, &mut deferred);
+            view.reset_current(&mut ctx);
+        }
+        out.clear();
+        let chooser = view
+            .as_any_mut()
+            .and_then(|a| a.downcast_mut::<ProfileChooser>())
+            .expect("downcast");
+        {
+            let mut ctx = make_ctx(&mut out, &mut timers, &mut deferred);
+            let list = chooser.dlg.child_mut(chooser.list_id).expect("list");
+            for mut ev in [
+                Event::MouseDown(tv::MouseEvent::default()),
+                Event::MouseMove(tv::MouseEvent {
+                    position: tv::Point::new(1, 1),
+                    ..Default::default()
+                }),
+                Event::MouseUp(tv::MouseEvent {
+                    position: tv::Point::new(1, 1),
+                    ..Default::default()
+                }),
+            ] {
+                list.handle_event(&mut ev, &mut ctx);
+            }
+        }
+        assert_eq!(
+            sh.borrow().chosen_profile,
+            Some(0),
+            "the dialog saw nothing yet"
+        );
+        let queued: Vec<Event> = out.drain(..).collect();
+        let mut ctx = make_ctx(&mut out, &mut timers, &mut deferred);
+        for mut ev in queued {
+            chooser.handle_event(&mut ev, &mut ctx);
+        }
+        assert_eq!(sh.borrow().chosen_profile, Some(1));
+    }
+
     /// Smoke: `build` must not panic and the returned view must downcast.
     #[test]
     fn build_returns_downcastable_view() {

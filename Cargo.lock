@@ -1979,8 +1979,6 @@ dependencies = [
 [[package]]
 name = "tvision-rs"
 version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdaa21db6e196703584fe9a817292ebd7275ae7c98a953731e352615b9e64eca"
 dependencies = [
  "arboard",
  "crossterm",
@@ -1995,8 +1993,6 @@ dependencies = [
 [[package]]
 name = "tvision-rs-macros"
 version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e55a25b4de830030820db525d57408aa547b3b38a7746ddde061237618eaaabc"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
