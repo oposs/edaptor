@@ -134,12 +134,7 @@ pub fn plan_companion(
             spec.rdn_attr
         ));
     }
-    let dn = format!(
-        "{}={},{}",
-        spec.rdn_attr,
-        rdn_value.trim(),
-        spec.search_base
-    );
+    let dn = companion_dn_from_rdn(spec, &rdn_value);
 
     let oc_refs: Vec<&str> = spec.object_classes.iter().map(String::as_str).collect();
     let full = EditEntry {
@@ -152,6 +147,42 @@ pub fn plan_companion(
     }
     let ldif = render_add(&dn, &attrs);
     Ok(CompanionAdd { dn, attrs, ldif })
+}
+
+/// The companion's DN for an RDN value: \`<rdn_attr>=<value>,<search_base>\`.
+/// Shared by create and delete, so delete finds the entry create made.
+pub fn companion_dn_from_rdn(spec: &crate::config::CompanionSpec, rdn_value: &str) -> String {
+    format!(
+        "{}={},{}",
+        spec.rdn_attr,
+        rdn_value.trim(),
+        spec.search_base
+    )
+}
+
+/// The companion DN \`spec\` gives an entry with \`attrs\`, resolving only the
+/// RDN attribute's template (create resolves and validates all of them). \`None\`
+/// when the RDN resolves empty or its template cannot name an existing entry
+/// (an autonumber or computed default).
+pub fn companion_dn_for(
+    spec: &crate::config::CompanionSpec,
+    attrs: &BTreeMap<String, Vec<String>>,
+) -> Option<String> {
+    use crate::config::defaults::{parse_default_value, resolve_template, DefaultValue};
+    let (_, tmpl) = spec
+        .attributes
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(&spec.rdn_attr))?;
+    let value = match parse_default_value(tmpl).ok()? {
+        DefaultValue::Literal(s) => Some(s),
+        DefaultValue::Template(segs) => resolve_template(&segs, attrs),
+        _ => None,
+    }?;
+    let value = value.trim();
+    if value.is_empty() || value == crate::config::defaults::ALLOC_PLACEHOLDER {
+        return None;
+    }
+    Some(companion_dn_from_rdn(spec, value))
 }
 
 /// A copy of `attrs` with the password-related attribute values masked, for the

@@ -142,7 +142,7 @@ Key hints live in the single **status line** at the bottom of the screen rather
 than in the pane borders (the narrow panes would clip them). It shows, from left
 to right:
 
-- the global keys `Alt-N New · Alt-K Copy · Alt-S Save · Alt-C Cancel · Alt-X Exit`
+- the global keys `Alt-N New · Alt-K Copy · Alt-S Save · Alt-C Cancel · Alt-D Delete · Alt-X Exit`
   (also in the **File** menu, with **Alt+R** Reload);
 - the transient status message (e.g. `Saved.`, `Changes discarded.`) when
   there is one, else a **dynamic hint** for the focused field, e.g.

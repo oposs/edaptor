@@ -169,6 +169,12 @@ enum WriteIntent {
         companion_dn: String,
         quit_after: bool,
     },
+    /// Alt+D: the batch removing `dn` (and its references and companion).
+    Delete {
+        dn: String,
+        companion: Option<String>,
+        references: usize,
+    },
 }
 
 /// The app-facing result of correlating one write response.
@@ -219,6 +225,16 @@ pub enum WriteOutcome {
     /// A MODIFY/DELETE was refused because the entry changed since it was read
     /// (rc 122). The caller must re-read `dn` and decide rebase-vs-prompt.
     Conflict { dn: String, quit_after: bool },
+    /// Alt+D landed: `dn` is gone, with `companion` when it was ticked, and
+    /// `references` groups no longer list it.
+    Deleted {
+        dn: String,
+        companion: Option<String>,
+        references: usize,
+    },
+    /// Alt+D refused because `dn` changed since it was read (rc 122). Nothing
+    /// was deleted; the entry must be looked at again before deleting it.
+    DeleteConflict { dn: String },
 }
 
 /// The masked sentinel set in a password field by `CommitOutcome::StageSecret`.
@@ -724,6 +740,31 @@ impl WriteFlow {
         Ok(())
     }
 
+    /// Alt+D: submit the delete batch built by
+    /// [`DeletePlan::steps`](crate::workflows::delete::DeletePlan::steps), atomically
+    /// when the server supports transactions.
+    pub fn submit_delete(
+        &mut self,
+        worker: &WorkerHandle,
+        dn: &str,
+        steps: Vec<crate::ldap::worker::WriteStep>,
+        companion: Option<String>,
+        references: usize,
+        atomic: bool,
+    ) -> Result<()> {
+        let id = self.alloc();
+        worker.submit(Request::WriteSteps { id, steps, atomic })?;
+        self.pending.insert(
+            id,
+            WriteIntent::Delete {
+                dn: dn.to_string(),
+                companion,
+                references,
+            },
+        );
+        Ok(())
+    }
+
     /// Correlate one polled [`Response`]. Pure; ignores non-write variants.
     pub fn on_response(&mut self, resp: &Response) -> WriteOutcome {
         match resp {
@@ -796,6 +837,15 @@ impl WriteFlow {
                     // sibling leg's error): a late/extra WriteOk is not ours to act on.
                     None => WriteOutcome::Ignored,
                 },
+                Some(WriteIntent::Delete {
+                    dn,
+                    companion,
+                    references,
+                }) => WriteOutcome::Deleted {
+                    dn,
+                    companion,
+                    references,
+                },
                 None => WriteOutcome::Ignored,
             },
             Response::WriteConflict { id, dn } => match self.pending.remove(id) {
@@ -807,6 +857,9 @@ impl WriteFlow {
                     dn: dn.clone(),
                     quit_after,
                 },
+                // There is nothing to rebase or overwrite: a delete either
+                // removes the version the operator looked at or nothing.
+                Some(WriteIntent::Delete { dn, .. }) => WriteOutcome::DeleteConflict { dn },
                 // A combined-save leg conflicted (rc 122): `dn` is THAT LEG's dn,
                 // which for a group leg is a GROUP dn, not the user entry the edit
                 // form is for. Routing this through the single-entry Conflict path
@@ -925,6 +978,81 @@ impl WriteFlow {
 
 #[cfg(test)]
 mod tests {
+
+    // -- Alt+D delete batch -------------------------------------------------
+
+    fn submit_test_delete(flow: &mut WriteFlow) -> (u64, Request) {
+        let (worker, rx) = WorkerHandle::recording();
+        flow.submit_delete(
+            &worker,
+            "uid=a,dc=x",
+            vec![crate::ldap::worker::WriteStep::Delete {
+                dn: "uid=a,dc=x".into(),
+                assert_csn: Some("c1".into()),
+            }],
+            Some("cn=a,dc=x".into()),
+            2,
+            true,
+        )
+        .expect("submit");
+        let (req, _reply) = rx.recv().expect("the batch is submitted");
+        let id = match &req {
+            Request::WriteSteps { id, .. } => *id,
+            other => panic!("expected WriteSteps, got {other:?}"),
+        };
+        (id, req)
+    }
+
+    #[test]
+    fn a_delete_is_one_atomic_batch_and_lands_as_deleted() {
+        let mut flow = WriteFlow::new();
+        let (id, req) = submit_test_delete(&mut flow);
+        assert!(
+            matches!(req, Request::WriteSteps { atomic: true, ref steps, .. } if steps.len() == 1)
+        );
+        match flow.on_response(&Response::WriteOk {
+            id,
+            dn: "uid=a,dc=x".into(),
+            new_csn: None,
+        }) {
+            WriteOutcome::Deleted {
+                dn,
+                companion,
+                references,
+            } => {
+                assert_eq!(dn, "uid=a,dc=x");
+                assert_eq!(companion.as_deref(), Some("cn=a,dc=x"));
+                assert_eq!(references, 2);
+            }
+            other => panic!("expected Deleted, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_delete_conflict_is_not_routed_to_the_save_rebase() {
+        let mut flow = WriteFlow::new();
+        let (id, _) = submit_test_delete(&mut flow);
+        match flow.on_response(&Response::WriteConflict {
+            id,
+            dn: "uid=a,dc=x".into(),
+        }) {
+            WriteOutcome::DeleteConflict { dn } => assert_eq!(dn, "uid=a,dc=x"),
+            other => panic!("expected DeleteConflict, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_delete_shows_the_worker_message() {
+        let mut flow = WriteFlow::new();
+        let (id, _) = submit_test_delete(&mut flow);
+        match flow.on_response(&Response::WriteError {
+            id,
+            msg: "Operation not allowed on non-leaf entry".into(),
+        }) {
+            WriteOutcome::Error(m) => assert!(m.contains("non-leaf"), "{m}"),
+            other => panic!("expected Error, got {other:?}"),
+        }
+    }
     use super::*;
     use crate::ldap::worker::{RawSubschema, Response};
     use crate::schema::{FieldKind, SchemaModel};

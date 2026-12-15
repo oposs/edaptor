@@ -851,6 +851,30 @@ impl UiState {
                 let reread = self.reread_blocking_for_conflict(&dn);
                 return self.resolve_conflict(dn, quit_after, reread);
             }
+            WriteOutcome::Deleted {
+                dn,
+                companion,
+                references,
+            } => {
+                self.finish_delete(&dn, companion.as_deref(), references);
+            }
+            WriteOutcome::DeleteConflict { dn } => {
+                self.last_write_error = Some(format!(
+                    "{dn} was not deleted: another client changed it after it was \
+                     read. It is shown again as it is now; press Alt+D again if it \
+                     should still go."
+                ));
+                out.error = true;
+                let clean_on_dn = self.edit_form.as_ref().and_then(|f| {
+                    (crate::workflows::delete::dn_eq(&f.dn, &dn) && !f.is_dirty())
+                        .then(|| f.object_classes.clone())
+                });
+                if let Some(ocs) = clean_on_dn {
+                    self.edit_form = None;
+                    self.form_needs_render = true;
+                    self.reread(&dn, &ocs);
+                }
+            }
             WriteOutcome::Created { dn, quit_after } => {
                 let ocs = self
                     .edit_form
@@ -986,6 +1010,40 @@ impl UiState {
                 };
             }
         }
+    }
+
+    /// Alt+D landed: drop the entry (and a deleted companion) from the form,
+    /// the list and the tree.
+    ///
+    /// The entry is removed from the cached structure first, so the panes are
+    /// right even when the rescan that follows fails; the rescan then picks up
+    /// whatever else changed (a parent that is no longer a branch). With the
+    /// form and `current_leaf` cleared the entry list follows its first
+    /// entry, as after Alt+C on a new-entry form. A form the operator opened
+    /// while the delete was in flight is left alone.
+    pub(crate) fn finish_delete(&mut self, dn: &str, companion: Option<&str>, references: usize) {
+        use crate::workflows::delete::{deleted_status, dn_eq};
+        if self.current_leaf.as_deref().is_some_and(|l| dn_eq(l, dn)) {
+            self.edit_form = None;
+            self.current_leaf = None;
+            self.form_needs_render = true;
+        }
+        self.structure.remove(dn);
+        if let Some(c) = companion {
+            self.structure.remove(c);
+        }
+        self.search.clear();
+        self.leaf_search_rows = None;
+        self.leaf_search.cancel();
+        self.lookup_cache.clear();
+        self.list_dirty = true;
+        self.tree_dirty = true;
+        let status = deleted_status(dn, companion, references);
+        // The rescan sets "Reloaded N entries."; the delete is the news.
+        self.status = match self.reload_structure() {
+            Ok(_) => status,
+            Err(msg) => format!("{status} The rescan failed: {msg}"),
+        };
     }
 
     /// Submit a base-scope re-read of `dn`, selecting a profile by `ocs`.
@@ -1283,8 +1341,13 @@ impl UiState {
             true
         } else {
             // The operator opened another entry: whatever the status line was
-            // reporting described the previous action, not this one.
-            self.begin_operator_action();
+            // reporting described the previous action, not this one. With
+            // nothing open, the list is following its first row by itself after
+            // the open entry went away (Alt+D, a discarded new entry); the
+            // status reports that and must stay.
+            if self.current_leaf.is_some() {
+                self.begin_operator_action();
+            }
             self.reread(&dn, &ocs);
             false
         }
@@ -3738,6 +3801,111 @@ mod tests {
         });
 
         assert_eq!(st.status, "Saved.");
+    }
+
+    // -- delete (Alt+D) ------------------------------------------------------
+
+    fn delete_state() -> UiState {
+        let structure = Structure::build(
+            "dc=x",
+            vec![
+                si("dc=x", None),
+                si("ou=p,dc=x", None),
+                si("uid=a,ou=p,dc=x", Some("A")),
+                si("uid=b,ou=p,dc=x", Some("B")),
+            ],
+        );
+        let schema = SchemaModel::from_raw(&RawSubschema::default());
+        let mut st =
+            UiState::new_for_test(structure, schema, "dc=x".into(), Vec::new(), Vec::new());
+        st.current_branch = Some("ou=p,dc=x".into());
+        st.current_leaf = Some("uid=a,ou=p,dc=x".into());
+        let mut form = crate::ui::test_support::dirty_form("uid=a,ou=p,dc=x");
+        form.fields[0].values = form.fields[0].baseline.clone();
+        st.edit_form = Some(form);
+        st
+    }
+
+    #[test]
+    fn a_landed_delete_clears_the_form_and_the_list_follows_the_next_entry() {
+        let mut st = delete_state();
+        let r = st.apply_write_outcome(WriteOutcome::Deleted {
+            dn: "uid=a,ou=p,dc=x".into(),
+            companion: None,
+            references: 2,
+        });
+        assert!(r.changed && !r.error);
+        assert!(st.edit_form.is_none());
+        assert!(st.current_leaf.is_none());
+        assert!(st.structure.get("uid=a,ou=p,dc=x").is_none());
+        assert!(st.list_dirty && st.tree_dirty && st.form_needs_render);
+        assert_eq!(st.status, "Deleted uid=a,ou=p,dc=x and 2 group references.");
+        assert_eq!(
+            st.leaf_highlight_plan(),
+            HighlightPlan::Follow("uid=b,ou=p,dc=x".into())
+        );
+    }
+
+    #[test]
+    fn the_list_following_its_first_row_after_a_delete_keeps_the_status() {
+        let mut st = delete_state();
+        st.apply_write_outcome(WriteOutcome::Deleted {
+            dn: "uid=a,ou=p,dc=x".into(),
+            companion: None,
+            references: 0,
+        });
+        st.requested_leaf = Some(("uid=b,ou=p,dc=x".into(), Vec::new()));
+        st.reconcile_selection();
+        assert_eq!(st.status, "Deleted uid=a,ou=p,dc=x.");
+    }
+
+    #[test]
+    fn a_landed_delete_removes_the_companion_too() {
+        let mut st = delete_state();
+        st.apply_write_outcome(WriteOutcome::Deleted {
+            dn: "uid=a,ou=p,dc=x".into(),
+            companion: Some("uid=b,ou=p,dc=x".into()),
+            references: 0,
+        });
+        assert!(st.structure.get("uid=b,ou=p,dc=x").is_none());
+        assert_eq!(
+            st.status,
+            "Deleted uid=a,ou=p,dc=x and its companion uid=b,ou=p,dc=x."
+        );
+    }
+
+    #[test]
+    fn a_delete_landing_after_navigation_keeps_the_newly_open_entry() {
+        let mut st = delete_state();
+        st.current_leaf = Some("uid=b,ou=p,dc=x".into());
+        st.edit_form = Some(crate::ui::test_support::dirty_form("uid=b,ou=p,dc=x"));
+        st.apply_write_outcome(WriteOutcome::Deleted {
+            dn: "uid=a,ou=p,dc=x".into(),
+            companion: None,
+            references: 0,
+        });
+        assert_eq!(st.current_leaf.as_deref(), Some("uid=b,ou=p,dc=x"));
+        assert!(st.edit_form.is_some());
+        assert!(st.structure.get("uid=a,ou=p,dc=x").is_none());
+    }
+
+    #[test]
+    fn a_delete_conflict_reports_and_rereads_the_entry() {
+        let mut st = delete_state();
+        let r = st.apply_write_outcome(WriteOutcome::DeleteConflict {
+            dn: "uid=a,ou=p,dc=x".into(),
+        });
+        assert!(r.error);
+        let msg = st
+            .last_write_error
+            .clone()
+            .expect("an error for the dialog");
+        assert!(msg.contains("was not deleted"), "{msg}");
+        assert!(
+            st.edit_form.is_none(),
+            "the stale form is dropped for a re-read"
+        );
+        assert!(st.structure.get("uid=a,ou=p,dc=x").is_some());
     }
 
     // -- cancel_form (Alt+C) ------------------------------------------------

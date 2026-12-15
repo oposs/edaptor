@@ -8,6 +8,7 @@
 pub mod alloc_flow;
 pub mod copy;
 pub mod create;
+pub mod delete;
 pub mod edit_form;
 pub mod form_model;
 pub mod gtime;

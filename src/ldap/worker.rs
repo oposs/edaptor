@@ -208,8 +208,50 @@ pub enum Request {
         /// applies only if the entry is unchanged since it was read. `None` = blind.
         assert_csn: Option<String>,
     },
+    /// Run several writes as one change, in order (Alt+D: remove group
+    /// references, delete the companion, delete the entry). `atomic` runs them
+    /// in one RFC 5805 transaction; otherwise they run one after the other and
+    /// stop at the first failure. One reply: `WriteOk` naming the last step's
+    /// DN, `WriteConflict` when an asserted step met a changed entry, else
+    /// `WriteError` saying what was (or was not) written.
+    WriteSteps {
+        /// Correlation id.
+        id: u64,
+        /// The writes, in the order they must land.
+        steps: Vec<WriteStep>,
+        /// Use a transaction (the server advertises RFC 5805).
+        atomic: bool,
+    },
     /// Unbind and stop the worker thread.
     Shutdown,
+}
+
+/// One write of a [`Request::WriteSteps`] batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteStep {
+    /// Modify `dn` (e.g. delete one value from a group's `member`).
+    Modify { dn: String, changes: Vec<ModOp> },
+    /// Delete `dn`, asserting its `entryCSN` when `assert_csn` is set.
+    Delete {
+        dn: String,
+        assert_csn: Option<String>,
+    },
+}
+
+impl WriteStep {
+    pub fn dn(&self) -> &str {
+        match self {
+            WriteStep::Modify { dn, .. } | WriteStep::Delete { dn, .. } => dn,
+        }
+    }
+
+    /// How a failure message names this step.
+    fn describe(&self) -> String {
+        match self {
+            WriteStep::Modify { dn, .. } => format!("removing the reference from {dn}"),
+            WriteStep::Delete { dn, .. } => format!("deleting {dn}"),
+        }
+    }
 }
 
 /// Raw subschema: the server's description strings, not yet parsed (that is M2).
@@ -558,6 +600,14 @@ fn worker_loop(conn: &mut LdapConn, config: &Config, rx: Receiver<Job>) {
             }
             Request::Delete { id, dn, assert_csn } => {
                 let _ = reply.send(run_delete(conn, id, &dn, assert_csn.as_deref()));
+            }
+            Request::WriteSteps { id, steps, atomic } => {
+                let resp = if wants_transaction(atomic, &steps) {
+                    run_write_steps_atomic(conn, id, &steps)
+                } else {
+                    run_write_steps_sequential(conn, id, &steps)
+                };
+                let _ = reply.send(resp);
             }
             Request::Shutdown => {
                 let _ = conn.unbind();
@@ -941,6 +991,209 @@ fn run_delete(conn: &mut LdapConn, id: u64, dn: &str, assert_csn: Option<&str>) 
     }
 }
 
+/// Run one [`WriteStep`], adding `extra` controls (the transaction spec) to
+/// the step's own assertion control. Returns the raw ldap3 result.
+fn run_step(
+    conn: &mut LdapConn,
+    step: &WriteStep,
+    extra: Vec<RawControl>,
+) -> ldap3::result::Result<ldap3::LdapResult> {
+    let mut ctrls = extra;
+    match step {
+        WriteStep::Modify { dn, changes } => {
+            let mods: Vec<Mod<String>> = changes.iter().map(mod_op_to_ldap3).collect();
+            if ctrls.is_empty() {
+                conn.modify(dn, mods)
+            } else {
+                conn.with_controls(ctrls).modify(dn, mods)
+            }
+        }
+        WriteStep::Delete { dn, assert_csn } => {
+            if let Some(csn) = assert_csn {
+                let filter = format!("(entryCSN={})", ldap3::ldap_escape(csn.as_str()));
+                ctrls.push(Assertion { filter }.critical().into());
+            }
+            if ctrls.is_empty() {
+                conn.delete(dn)
+            } else {
+                conn.with_controls(ctrls).delete(dn)
+            }
+        }
+    }
+}
+
+/// The DN of the step whose assertion a rc 122 refers to: the first step that
+/// asserts a version (only the entry's own delete does).
+fn asserted_dn(steps: &[WriteStep]) -> String {
+    steps
+        .iter()
+        .find(|s| {
+            matches!(
+                s,
+                WriteStep::Delete {
+                    assert_csn: Some(_),
+                    ..
+                }
+            )
+        })
+        .or(steps.last())
+        .map(|s| s.dn().to_string())
+        .unwrap_or_default()
+}
+
+/// The message for a sequential batch that stopped at `failed`. `applied` are
+/// the steps that already landed: without a transaction they stay written, and
+/// the operator must be told which. Pure.
+pub(crate) fn steps_failure_message(
+    applied: &[WriteStep],
+    failed: &WriteStep,
+    why: &str,
+) -> String {
+    let mut m = String::new();
+    if applied.is_empty() {
+        m.push_str("Nothing was changed.\n");
+    } else {
+        m.push_str("The change stopped part-way. These steps were already written:\n\n");
+        for s in applied {
+            m.push_str(&format!("  {}\n", s.describe()));
+        }
+    }
+    m.push_str(&format!(
+        "\nThis step failed: {}\n\n  {why}\n",
+        failed.describe()
+    ));
+    m
+}
+
+/// The message for a transaction the server rolled back. Pure.
+pub(crate) fn steps_rollback_message(failed: Option<&WriteStep>, why: &str) -> String {
+    let mut m = String::from("The server rejected the whole change and wrote nothing.\n\n");
+    if let Some(s) = failed {
+        m.push_str(&format!("This step failed: {}\n\n", s.describe()));
+    }
+    m.push_str(&format!("  {why}\n"));
+    m
+}
+
+/// A lone step is atomic by itself, and slapd 2.6 rejects a transaction that
+/// deletes the last child of its parent with a bare rc 80; so only a batch of
+/// several steps goes through a transaction.
+fn wants_transaction(atomic: bool, steps: &[WriteStep]) -> bool {
+    atomic && steps.len() > 1
+}
+
+/// Run `steps` in order without a transaction, stopping at the first failure.
+fn run_write_steps_sequential(conn: &mut LdapConn, id: u64, steps: &[WriteStep]) -> Response {
+    for (i, step) in steps.iter().enumerate() {
+        match run_step(conn, step, Vec::new()) {
+            Ok(r) if r.rc == 0 => {}
+            Ok(r) if r.rc == 122 => {
+                return Response::WriteConflict {
+                    id,
+                    dn: step.dn().to_string(),
+                }
+            }
+            Ok(r) => {
+                return Response::WriteError {
+                    id,
+                    msg: steps_failure_message(
+                        &steps[..i],
+                        step,
+                        &result_code_message(r.rc, &r.text),
+                    ),
+                }
+            }
+            Err(e) => {
+                return Response::WriteError {
+                    id,
+                    msg: steps_failure_message(&steps[..i], step, &format!("{e}")),
+                }
+            }
+        }
+    }
+    Response::WriteOk {
+        id,
+        dn: steps.last().map(|s| s.dn().to_string()).unwrap_or_default(),
+        new_csn: None,
+    }
+}
+
+/// Run `steps` in one RFC 5805 transaction. Unlike [`run_add_atomic`] a
+/// rollback is never replayed outside the transaction to find the reason: the
+/// replay would delete entries for real.
+fn run_write_steps_atomic(conn: &mut LdapConn, id: u64, steps: &[WriteStep]) -> Response {
+    let txn_id = match conn.extended(StartTxn) {
+        Ok(ex) if ex.1.rc == 0 => ex.0.parse::<StartTxnResp>().txn_id,
+        Ok(ex) => {
+            return Response::WriteError {
+                id,
+                msg: result_code_message(ex.1.rc, &ex.1.text),
+            }
+        }
+        Err(e) => {
+            return Response::WriteError {
+                id,
+                msg: format!("StartTransaction: {e}"),
+            }
+        }
+    };
+    for step in steps {
+        let ctrl = RawControl::from(TxnSpec { txn_id: &txn_id });
+        let res = run_step(conn, step, vec![ctrl]);
+        let failure = match res {
+            Ok(r) if r.rc == 0 => None,
+            Ok(r) if r.rc == 122 => Some(Err(())),
+            Ok(r) => Some(Ok(result_code_message(r.rc, &r.text))),
+            Err(e) => Some(Ok(format!("{e}"))),
+        };
+        if let Some(f) = failure {
+            let _ = conn.extended(EndTxn {
+                txn_id: &txn_id,
+                commit: false,
+            });
+            return match f {
+                Err(()) => Response::WriteConflict {
+                    id,
+                    dn: step.dn().to_string(),
+                },
+                Ok(why) => Response::WriteError {
+                    id,
+                    msg: steps_rollback_message(Some(step), &why),
+                },
+            };
+        }
+    }
+    match conn.extended(EndTxn {
+        txn_id: &txn_id,
+        commit: true,
+    }) {
+        Ok(ex) if ex.1.rc == 0 => Response::WriteOk {
+            id,
+            dn: steps.last().map(|s| s.dn().to_string()).unwrap_or_default(),
+            new_csn: None,
+        },
+        // slapd 2.6 fails the commit with a bare rc 80 when the batch deletes
+        // the last child of its parent (seen with `ldapmodify -E txn=commit`
+        // too). The transaction rolled back, so nothing is written yet: run the
+        // steps one by one instead, as on a server without transactions.
+        Ok(ex) if ex.1.rc == 80 => run_write_steps_sequential(conn, id, steps),
+        // slapd evaluates queued operations at commit, so a stale entryCSN can
+        // surface here rather than on the delete itself.
+        Ok(ex) if ex.1.rc == 122 => Response::WriteConflict {
+            id,
+            dn: asserted_dn(steps),
+        },
+        Ok(ex) => Response::WriteError {
+            id,
+            msg: steps_rollback_message(None, &result_code_message(ex.1.rc, &ex.1.text)),
+        },
+        Err(e) => Response::WriteError {
+            id,
+            msg: format!("EndTransaction commit: {e}"),
+        },
+    }
+}
+
 /// True for the LDAP result codes that mean "the server capped the result set"
 /// (time/size/admin limit). Used to decide whether to fall back to lazy browsing.
 fn is_limit_rc(rc: u32) -> bool {
@@ -1172,6 +1425,73 @@ fn fetch_root_dse(conn: &mut LdapConn) -> Result<(Vec<String>, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
+
+    // -- WriteSteps (Alt+D) messages ----------------------------------------
+
+    fn del(dn: &str, csn: Option<&str>) -> WriteStep {
+        WriteStep::Delete {
+            dn: dn.into(),
+            assert_csn: csn.map(str::to_string),
+        }
+    }
+
+    fn unref(dn: &str) -> WriteStep {
+        WriteStep::Modify {
+            dn: dn.into(),
+            changes: vec![ModOp::Delete {
+                attr: "member".into(),
+                values: vec!["uid=a,dc=x".into()],
+            }],
+        }
+    }
+
+    #[test]
+    fn sequential_failure_before_any_write_says_nothing_changed() {
+        let m = steps_failure_message(&[], &unref("cn=g,dc=x"), "Insufficient access");
+        assert!(m.starts_with("Nothing was changed."), "m={m}");
+        assert!(m.contains("removing the reference from cn=g,dc=x"), "m={m}");
+        assert!(m.contains("Insufficient access"), "m={m}");
+    }
+
+    #[test]
+    fn sequential_failure_lists_the_steps_already_written() {
+        let applied = [unref("cn=g,dc=x"), del("cn=a,ou=g,dc=x", None)];
+        let m = steps_failure_message(&applied, &del("uid=a,dc=x", Some("c")), "non-leaf");
+        assert!(m.contains("already written"), "m={m}");
+        assert!(
+            m.contains("  removing the reference from cn=g,dc=x\n"),
+            "m={m}"
+        );
+        assert!(m.contains("  deleting cn=a,ou=g,dc=x\n"), "m={m}");
+        assert!(m.contains("This step failed: deleting uid=a,dc=x"), "m={m}");
+    }
+
+    #[test]
+    fn rollback_message_says_nothing_was_written() {
+        let m = steps_rollback_message(Some(&unref("cn=g,dc=x")), "Object class violation");
+        assert!(m.starts_with("The server rejected the whole change and wrote nothing."));
+        assert!(m.contains("removing the reference from cn=g,dc=x"), "m={m}");
+        assert!(m.contains("Object class violation"), "m={m}");
+    }
+
+    #[test]
+    fn only_a_batch_of_several_steps_uses_a_transaction() {
+        let two = [unref("cn=g,dc=x"), del("uid=a,dc=x", None)];
+        assert!(wants_transaction(true, &two));
+        assert!(!wants_transaction(true, &two[1..]));
+        assert!(!wants_transaction(false, &two));
+    }
+
+    #[test]
+    fn a_commit_time_conflict_names_the_asserted_delete() {
+        let steps = [
+            unref("cn=g,dc=x"),
+            del("cn=a,ou=g,dc=x", None),
+            del("uid=a,dc=x", Some("csn")),
+        ];
+        assert_eq!(asserted_dn(&steps), "uid=a,dc=x");
+        assert_eq!(asserted_dn(&steps[..2]), "cn=a,ou=g,dc=x");
+    }
     use super::*;
 
     #[test]

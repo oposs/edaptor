@@ -18,8 +18,8 @@ use crate::ui::state::GuardTarget;
 use crate::ui::widget::{widget_for, Activation};
 use crate::ui::StartupAction;
 use crate::ui::{
-    Shared, ACTIVATE, CANCEL_EDIT, COPY, CREATE, GUARD_NAV, RELOAD, REQUEST_QUIT, SAVE, SHOW_ERROR,
-    STARTUP,
+    Shared, ACTIVATE, CANCEL_EDIT, COPY, CREATE, DELETE_ENTRY, GUARD_NAV, RELOAD, REQUEST_QUIT,
+    SAVE, SHOW_ERROR, STARTUP,
 };
 use crate::workflows::create::{resolve_create_container, CreateContainer};
 use crate::workflows::save::PrepareSave;
@@ -33,6 +33,7 @@ fn init_status_line(r: Rect, state: Shared) -> Option<Box<dyn View>> {
                 .item("~Alt-K~ Copy", alt('k'), COPY)
                 .item("~Alt-S~ Save", alt('s'), SAVE)
                 .item("~Alt-C~ Cancel", alt('c'), CANCEL_EDIT)
+                .item("~Alt-D~ Delete", alt('d'), DELETE_ENTRY)
                 .item("~Alt-X~ Exit", alt('x'), REQUEST_QUIT)
         })
         .build();
@@ -62,6 +63,7 @@ fn init_menu_bar(r: Rect) -> Option<Box<dyn View>> {
                 .command_key("~C~opy", COPY, alt('k'), "Alt-K")
                 .command_key("~S~ave", SAVE, alt('s'), "Alt-S")
                 .command_key("Cancel ~e~dits", CANCEL_EDIT, alt('c'), "Alt-C")
+                .command_key("~D~elete", DELETE_ENTRY, alt('d'), "Alt-D")
                 .command_key("~R~eload", RELOAD, alt('r'), "Alt-R")
                 .command_key("E~x~it", REQUEST_QUIT, alt('x'), "Alt-X")
         })
@@ -378,6 +380,8 @@ pub(crate) fn dispatch(prog: &mut Program, cmd: Command, state: &Shared) {
         open_copy(state);
     } else if cmd == CANCEL_EDIT {
         state.borrow_mut().cancel_form();
+    } else if cmd == DELETE_ENTRY {
+        do_delete(prog, state);
     } else if cmd == SHOW_ERROR {
         // A concurrent-modification prompt takes precedence over a plain write error.
         // Borrow discipline: `take()` returns an owned `ConflictPrompt`, so no
@@ -561,6 +565,79 @@ fn open_create(state: &Shared, profile_idx: usize, container: &str) {
     install_create_form(state, profile_idx, |schema, profile| {
         crate::workflows::create::build_create_form(schema, profile, profile_idx, container)
     });
+}
+
+/// Alt+D: delete the open entry. Refusals go to the status line; otherwise the
+/// groups that list the entry and its companion are looked up (blocking, like
+/// a save's group pre-reads), the confirmation is shown, and the batch is
+/// submitted: references first, then the companion, then the entry.
+fn do_delete(prog: &mut Program, state: &Shared) {
+    use crate::workflows::delete::{gather, refusal, DeleteInput};
+    state.borrow_mut().begin_operator_action();
+    let refused = {
+        let st = state.borrow();
+        refusal(st.edit_form.as_ref(), st.read_only)
+    };
+    if let Some(msg) = refused {
+        state.borrow_mut().status = msg.into();
+        return;
+    }
+    let planned = {
+        let st = state.borrow();
+        let (Some(form), Some(worker)) = (st.edit_form.as_ref(), st.worker.as_ref()) else {
+            return;
+        };
+        let input = DeleteInput::from_form(form, st.assertion_supported);
+        let companion = crate::ui::state::profile_for(&st.profiles, &form.object_classes)
+            .and_then(|p| p.companion.as_ref());
+        gather(worker, &st.base_dn, &input, &st.resolved_widgets, companion)
+    };
+    let plan = match planned {
+        Ok(p) => p,
+        Err(msg) => {
+            let (view, ok) = error::build(&msg);
+            prog.exec_view_focused(view, ok);
+            return;
+        }
+    };
+    let comp_text = plan.companion_lines();
+    let (view, box_id) = crate::ui::dialog::delete::build(
+        &plan.dialog_text(),
+        comp_text
+            .as_deref()
+            .map(|t| (t, plan.companion_ticked_by_default())),
+    );
+    let (answer, ticked) = prog.exec_view_with(view, |v, cmd| {
+        let value = box_id.and_then(|id| v.find_mut(id)).and_then(|b| b.value());
+        (cmd, crate::ui::dialog::delete::ticked(value))
+    });
+    if answer != crate::ui::dialog::delete::DELETE {
+        state.borrow_mut().status = "Nothing deleted.".into();
+        return;
+    }
+    let delete_companion = ticked && plan.companion.is_some();
+    let references = plan.groups_to_modify(delete_companion).len();
+    let companion = plan
+        .companion
+        .as_ref()
+        .filter(|_| delete_companion)
+        .map(|c| c.dn.clone());
+    let steps = plan.steps(delete_companion);
+    let mut st = state.borrow_mut();
+    let atomic = st.server_supports_txn;
+    let crate::ui::state::UiState {
+        worker, write_flow, ..
+    } = &mut *st;
+    let submitted = match worker.as_ref() {
+        Some(w) => write_flow
+            .submit_delete(w, &plan.dn, steps, companion, references, atomic)
+            .map_err(|e| e.to_string()),
+        None => Err("not connected".to_string()),
+    };
+    st.status = match submitted {
+        Ok(()) => format!("Deleting {}…", plan.dn),
+        Err(e) => format!("Delete failed: {e}"),
+    };
 }
 
 /// Copy (#45): open a create form next to the open entry, seeded with its

@@ -9,6 +9,7 @@ pub mod config_picker;
 pub mod confirm;
 pub mod conflict;
 pub mod container_chooser;
+pub mod delete;
 pub mod error;
 pub mod guard;
 pub mod profile_chooser;

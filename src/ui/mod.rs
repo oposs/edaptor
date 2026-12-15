@@ -52,6 +52,8 @@ pub const CREATE: tv::Command = tv::Command::custom("edaptor.create");
 pub const COPY: tv::Command = tv::Command::custom("edaptor.copy");
 /// Alt+C: drop the open form's unsaved state (see `UiState::cancel_form`).
 pub const CANCEL_EDIT: tv::Command = tv::Command::custom("edaptor.cancel_edit");
+/// Alt+D: delete the open entry after a confirmation (see `app::do_delete`).
+pub const DELETE_ENTRY: tv::Command = tv::Command::custom("edaptor.delete_entry");
 pub const REQUEST_QUIT: tv::Command = tv::Command::custom("edaptor.request_quit");
 pub const GUARD_NAV: tv::Command = tv::Command::custom("edaptor.guard_nav");
 pub const SHOW_ERROR: tv::Command = tv::Command::custom("edaptor.show_error");
