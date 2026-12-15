@@ -10,6 +10,7 @@ All notable changes to eDAPtor are documented here. The format follows
 - **Copy an entry with Alt+K (File → Copy).** The open entry is copied into a new-entry form in the same container, with its object classes and values, such as a group's members. The name is left empty, `{next:…}` numbers are allocated afresh, computed and templated defaults are filled again, and passwords and read-only attributes are not copied. (#45)
 
 ### Changed
+- **In the membership picker and the "Object classes" picker, the search text stayed in place after a row was moved with Enter, Insert, Delete or the Add/Remove buttons.** It had to be deleted by hand before the next name could be searched. The search of the list the row left is now cleared, so the full list shows again and the next name can be typed right away. (#44)
 
 ### Fixed
 - **The terminal cursor stayed hidden after quitting eDAPtor.** The shell prompt had no visible cursor until `reset` or a new terminal. eDAPtor now shows the cursor again when it exits. (#46)
