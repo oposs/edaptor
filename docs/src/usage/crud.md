@@ -46,7 +46,8 @@ as on-screen **[Add]** / **[Remove]** buttons (also reachable with **Alt+A** /
 **Alt+R**). Each column shows a scroll bar when its list overflows. **Tab** /
 **Shift-Tab** move focus between the two lists and the buttons; the arrow keys
 drive whichever list is focused. Typing while the available list is focused
-filters it in place (incremental find; Backspace widens, Esc clears). STRUCTURAL
+filters it in place (incremental find; Backspace widens, Esc clears); moving a
+class in or out clears the search of the list it left. STRUCTURAL
 classes that were already on the entry are shown locked (marked `*`) and cannot
 be removed; a structural class you add during this edit can still be removed
 again. Press the **OK** button to confirm, or the **Cancel** button to close the

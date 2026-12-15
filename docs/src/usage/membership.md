@@ -44,6 +44,9 @@ the `memberOf` view write the link onto the chosen groups.
    The same type-to-find applies when browsing entries in the main **Entries**
    pane (there it filters the already-loaded list in place).
 4. Toggle candidates in or out of the membership set, then accept the picker.
+   Moving a candidate in clears the search: the Available list shows all
+   candidates again and keeps focus, so the next name can be typed at once.
+   Moving a member out clears the search of the Selected list the same way.
 5. Save the form (`Alt+S`). The change goes through the usual LDIF
    preview → apply flow.
 

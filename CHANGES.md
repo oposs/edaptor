@@ -9,6 +9,7 @@ All notable changes to eDAPtor are documented here. The format follows
 ### New
 
 ### Changed
+- **In the membership picker and the "Object classes" picker, the search text stayed in place after a row was moved with Enter, Insert, Delete or the Add/Remove buttons.** It had to be deleted by hand before the next name could be searched. The search of the list the row left is now cleared, so the full list shows again and the next name can be typed right away. (#44)
 
 ### Fixed
 - **In the "Select gidNumber" popup, a group picked with the mouse was not saved.** The input line kept the old number, so OK left the field at the old group. A click on a group, or a drag to it, now fills the input line, the same as the arrow keys do; a click on the group that is already highlighted picks it too. (#47)

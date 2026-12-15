@@ -397,6 +397,10 @@ impl Shuttle {
             return false;
         };
         if self.model.move_in(idx) {
+            // #44: the search found its row; drop it so the next name can be
+            // typed at once. Clearing broadcasts LIST_FIND_CHANGED, which makes
+            // a server-backed host re-query with the empty term.
+            self.clear_find(self.avail_id, ctx);
             self.rebuild_avail(ctx);
             self.rebuild_selected(ctx);
             true
@@ -413,11 +417,25 @@ impl Shuttle {
             return false;
         };
         if self.model.move_out(idx) {
+            self.clear_find(self.selected_id, ctx);
             self.rebuild_avail(ctx);
             self.rebuild_selected(ctx);
             true
         } else {
             false
+        }
+    }
+
+    /// Clear the incremental-find query of one of the two lists (a no-op, with
+    /// no broadcast, when it holds no query).
+    fn clear_find(&mut self, list: ViewId, ctx: &mut Context) {
+        let Some(any) = self.group.child_mut(list).and_then(|v| v.as_any_mut()) else {
+            return;
+        };
+        if let Some(lb) = any.downcast_mut::<SortedListBox>() {
+            lb.clear_find(ctx);
+        } else if let Some(lb) = any.downcast_mut::<ListBox>() {
+            lb.clear_find(ctx);
         }
     }
 
@@ -1303,6 +1321,84 @@ mod tests {
             sh.avail_text(),
             vec!["gamma".to_string()],
             "Filter mode narrows the Available list to the substring match"
+        );
+    }
+
+    #[test]
+    fn moving_in_clears_the_available_search() {
+        // #44: after Enter moves the searched row in, the search is gone, the
+        // Available list shows every remaining row and keeps focus, so the next
+        // name can be typed right away.
+        let mut sh = shuttle();
+        let mut h = Harness::new();
+        sh.set_available(vec![row("alpha"), row("beta"), row("gamma")], &mut h.ctx());
+        sh.type_find("gam", &mut h.ctx());
+        assert_eq!(sh.avail_text(), vec!["gamma".to_string()]);
+        h.out.clear();
+        let mut ev = Event::KeyDown(KeyEvent::from(Key::Enter));
+        sh.handle_event(&mut ev, &mut h.ctx());
+        assert_eq!(
+            keys(sh.model.selected()),
+            ["gamma"],
+            "the searched row moved in"
+        );
+        assert_eq!(sh.find_query(), "", "the Available search is cleared");
+        assert_eq!(
+            sh.avail_text(),
+            vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()],
+            "the Available list is unfiltered again (dropping moved rows is the host's job)"
+        );
+        assert_eq!(
+            sh.group.current(),
+            Some(sh.avail_id),
+            "focus stays in the Available list"
+        );
+        assert!(
+            h.broadcast_seen(Command::LIST_FIND_CHANGED),
+            "clearing must broadcast LIST_FIND_CHANGED so a server-backed host re-queries"
+        );
+    }
+
+    #[test]
+    fn moving_in_without_a_search_does_not_broadcast_a_find_change() {
+        // No query to clear: no LIST_FIND_CHANGED, so a server-backed host does
+        // not fire a needless re-query on every move.
+        let mut sh = shuttle();
+        let mut h = Harness::new();
+        sh.set_available(vec![row("alpha"), row("beta")], &mut h.ctx());
+        let aid = sh.avail_id;
+        {
+            let mut ctx = h.ctx();
+            sh.group.focus_child(aid, &mut ctx);
+        }
+        sh.highlight(aid, 0, &mut h.ctx());
+        h.out.clear();
+        let mut ev = Event::KeyDown(KeyEvent::from(Key::Enter));
+        sh.handle_event(&mut ev, &mut h.ctx());
+        assert_eq!(keys(sh.model.selected()), ["alpha"]);
+        assert!(!h.broadcast_seen(Command::LIST_FIND_CHANGED));
+    }
+
+    #[test]
+    fn moving_out_clears_the_selected_search() {
+        let mut sh = shuttle();
+        let mut h = Harness::new();
+        sh.set_selected(vec![row("alpha"), row("beta"), row("gamma")], &mut h.ctx());
+        sh.type_find_selected("beta", &mut h.ctx());
+        let sid = sh.selected_id;
+        sh.highlight(sid, 0, &mut h.ctx());
+        let mut ev = Event::KeyDown(KeyEvent::from(Key::Enter));
+        sh.handle_event(&mut ev, &mut h.ctx());
+        assert_eq!(keys(sh.model.selected()), ["alpha", "gamma"]);
+        assert_eq!(
+            sh.selected_find_query(),
+            "",
+            "the Selected search is cleared"
+        );
+        assert_eq!(
+            sh.selected_text().len(),
+            2,
+            "both remaining members show again"
         );
     }
 
