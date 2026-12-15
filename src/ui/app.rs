@@ -18,7 +18,7 @@ use crate::ui::state::GuardTarget;
 use crate::ui::widget::{widget_for, Activation};
 use crate::ui::StartupAction;
 use crate::ui::{
-    Shared, ACTIVATE, CREATE, GUARD_NAV, RELOAD, REQUEST_QUIT, SAVE, SHOW_ERROR, STARTUP,
+    Shared, ACTIVATE, COPY, CREATE, GUARD_NAV, RELOAD, REQUEST_QUIT, SAVE, SHOW_ERROR, STARTUP,
 };
 use crate::workflows::create::{resolve_create_container, CreateContainer};
 use crate::workflows::save::PrepareSave;
@@ -29,6 +29,7 @@ fn init_status_line(r: Rect, state: Shared) -> Option<Box<dyn View>> {
     let defs = StatusDef::list()
         .def_all(|d| {
             d.item("~Alt-N~ New", alt('n'), CREATE)
+                .item("~Alt-K~ Copy", alt('k'), COPY)
                 .item("~Alt-S~ Save", alt('s'), SAVE)
                 .item("~Alt-X~ Exit", alt('x'), REQUEST_QUIT)
         })
@@ -56,6 +57,7 @@ fn init_menu_bar(r: Rect) -> Option<Box<dyn View>> {
     let menu = tv::Menu::builder()
         .submenu("~F~ile", alt('f'), |m| {
             m.command_key("~N~ew", CREATE, alt('n'), "Alt-N")
+                .command_key("~C~opy", COPY, alt('k'), "Alt-K")
                 .command_key("~S~ave", SAVE, alt('s'), "Alt-S")
                 .command_key("~R~eload", RELOAD, alt('r'), "Alt-R")
                 .command_key("E~x~it", REQUEST_QUIT, alt('x'), "Alt-X")
@@ -369,6 +371,8 @@ pub(crate) fn dispatch(prog: &mut Program, cmd: Command, state: &Shared) {
                 }
             }
         }
+    } else if cmd == COPY {
+        open_copy(state);
     } else if cmd == SHOW_ERROR {
         // A concurrent-modification prompt takes precedence over a plain write error.
         // Borrow discipline: `take()` returns an owned `ConflictPrompt`, so no
@@ -549,11 +553,61 @@ fn open_create(state: &Shared, profile_idx: usize, container: &str) {
     // Opening the create form is a new operator action: whatever the status
     // line reported described the previous one.
     state.borrow_mut().begin_operator_action();
+    install_create_form(state, profile_idx, |schema, profile| {
+        crate::workflows::create::build_create_form(schema, profile, profile_idx, container)
+    });
+}
+
+/// Copy (#45): open a create form next to the open entry, seeded with its
+/// classes and values (see `workflows::copy`). Refusals (no entry, unsaved
+/// edits, a create form) go to the status line.
+fn open_copy(state: &Shared) {
+    use crate::workflows::copy::{build_copy_form, copy_profile, copy_source};
+    state.borrow_mut().begin_operator_action();
+    let src = state.borrow().edit_form.as_ref().map(copy_source);
+    let src = match src {
+        None => {
+            state.borrow_mut().status = "Select an entry to copy.".into();
+            return;
+        }
+        Some(Err(msg)) => {
+            state.borrow_mut().status = msg;
+            return;
+        }
+        Some(Ok(src)) => src,
+    };
+    let profile = {
+        let st = state.borrow();
+        copy_profile(
+            crate::ui::state::profile_for(&st.profiles, &src.object_classes),
+            &src,
+        )
+    };
+    let idx = state.borrow_mut().install_copy_profile(profile);
+    install_create_form(state, idx, |schema, profile| {
+        build_copy_form(schema, profile, idx, &src)
+    });
+    state.borrow_mut().status = format!("Copy of {}: type a new {}.", src.dn, src.rdn_attr);
+}
+
+/// Install a create-mode form built by `build` for `profile_idx`: widget
+/// bindings, live templates and computed defaults from the profile, pane focus,
+/// and a background scan for every autonumber field (`‹allocating…›`
+/// placeholder while the scan is in flight).
+fn install_create_form(
+    state: &Shared,
+    profile_idx: usize,
+    build: impl FnOnce(
+        &crate::schema::SchemaModel,
+        &crate::config::EntryProfile,
+    ) -> (
+        crate::workflows::edit_form::EditForm,
+        Vec<crate::workflows::create::AllocRequest>,
+    ),
+) {
     let form_and_reqs = {
         let st = state.borrow();
-        let schema = st.read_flow.schema();
-        let profile = &st.profiles[profile_idx];
-        crate::workflows::create::build_create_form(schema, profile, profile_idx, container)
+        build(st.read_flow.schema(), &st.profiles[profile_idx])
     };
     let (mut form, autonum) = form_and_reqs;
     // Set placeholder text in each autonumber field before installing the form.

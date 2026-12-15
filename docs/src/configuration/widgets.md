@@ -488,6 +488,16 @@ reflow, down to a minimum that keeps both columns usable.
 column but are **locked** (marked `*`) and cannot be removed; a structural class
 added during this edit can still be removed again.
 
+An entry holds only one chain of structural classes (for example `person` →
+`organizationalPerson` → `inetOrgPerson`). Adding a structural class that is not
+on the chain of the classes in the active column (such as `account` next to
+`person`) is refused: the class goes back to the available column and the line
+under the columns names both classes. The server would reject such an entry.
+
+The editor opens on any key that types or confirms on the objectClass row. **Esc**
+and keys held with **Alt** or **Ctrl** do not open it. In a create form the
+classes in the active column are the classes the new entry is written with.
+
 After committing, the edit form immediately reflects the schema change:
 
 - **New attributes appear** for all MUST and MAY attributes introduced by the

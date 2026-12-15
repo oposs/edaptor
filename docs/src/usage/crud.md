@@ -50,7 +50,9 @@ filters it in place (incremental find; Backspace widens, Esc clears); moving a
 class in or out clears the search of the list it left. STRUCTURAL
 classes that were already on the entry are shown locked (marked `*`) and cannot
 be removed; a structural class you add during this edit can still be removed
-again. Press the **OK** button to confirm, or the **Cancel** button to close the
+again. A structural class that is not on the chain of the active ones (for
+example `account` next to `person`) is refused, and the line under the columns
+says why. Press the **OK** button to confirm, or the **Cancel** button to close the
 editor without committing. The form immediately
 updates: new MUST/MAY fields appear for
 added classes, and any attribute no longer permitted by the remaining classes is
@@ -123,6 +125,28 @@ profile, skipping the browse-and-navigate step:
 
 The form, defaults, autonumber, password entry, confirmation and write are exactly the
 interactive create flow — `tui-create` only chooses which form opens.
+
+
+## Copying an entry
+
+Press **`Alt+K`** (or **File → Copy**) while an entry is open in the form to
+start a new entry from it. The copy opens as a create form in the same container
+as the original. Nothing is written until you save it.
+
+The copy keeps the original's object classes and attribute values (a group's
+members, a user's shell and groups, …), except:
+
+- the name: the RDN value (for example the `cn` of a group) is empty, so you type
+  the new one;
+- attributes whose profile default is not a fixed value: `{next:…}` numbers such
+  as `uidNumber` / `gidNumber` are allocated afresh, `{auto:sambaSID}` is
+  computed again, and `{attr}` templates such as `homeDirectory = "/home/{uid}"`
+  follow the new values;
+- passwords, read-only and server-maintained attributes (for example `memberOf`).
+
+Copy works for any entry. An entry that matches no profile is copied without
+defaults: every value except the name is taken over as it is. Save or discard
+unsaved edits before you copy an entry.
 
 ## Renaming (ModRdn)
 
