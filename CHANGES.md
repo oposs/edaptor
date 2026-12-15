@@ -16,6 +16,7 @@ All notable changes to eDAPtor are documented here. The format follows
 - **`read_only = true` in `[server]`, and an anonymous bind, did not make the session read-only.** Fields could be edited, and New, Copy, Save and Delete wrote to the directory. These actions and the field editors are now refused with a status-line message such as "Read-only session: cannot save."
 - **The "Overwrite" and "Cancel" buttons of the "Entry changed" dialog did nothing, and Escape discarded the edits like "Reload".** Overwrite now saves your values in place of the values the other client stored, and Cancel and Escape keep the form as it was. The "Overwrite" button label is no longer cut to "Overwrit".
 - **An empty container could not be opened from the entry list.** Its `‹self›` row stayed highlighted while the form kept showing the entry opened before. Enter or a double-click on a row in the entry list now opens it.
+- **The "Entry changed" dialog listed `createTimestamp` and `modifyTimestamp` under "Conflicting attribute(s)"** although nobody had edited them. These server-maintained attributes are no longer reported as conflicts.
 
 ## 1.10.0 - 2026-12-15
 

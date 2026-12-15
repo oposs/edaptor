@@ -297,7 +297,9 @@ impl View for LeafPane {
         }
 
         // Enter on a row opens it even when the highlight did not move (see the
-        // LIST_ITEM_SELECTED handling below). Taken before the list sees it.
+        // LIST_ITEM_SELECTED handling below). Taken before the list sees it:
+        // tvision's ListViewer commits only on Space and double-click, and in
+        // find mode Space is a query character (oetiker/tvision-rs#48).
         let enter = matches!(ev, Event::KeyDown(k) if k.key == Key::Enter
             && !k.modifiers.ctrl && !k.modifiers.alt);
 

@@ -101,6 +101,14 @@ pub fn attrs_overlap(ours: &[&str], theirs: &[&str]) -> bool {
 /// the operator DID edit keep their edited `values` (in the disjoint case the fresh
 /// value equals the old baseline, so the baseline overwrite is a no-op there), so
 /// only the operator's edits still diff. `entryCSN` is skipped (it is not a field).
+/// Attributes only the server writes: `entryCSN` and the meta block
+/// (createTimestamp, modifyTimestamp, …). They change with every write and the
+/// form holds the timestamps formatted for display, so comparing them with a
+/// raw re-read would report a change the other client never made.
+fn server_maintained(attr: &str) -> bool {
+    attr.eq_ignore_ascii_case("entryCSN") || crate::workflows::form_model::is_meta_attr(attr)
+}
+
 fn rebase_baselines(form: &mut EditForm, fresh: &std::collections::BTreeMap<String, Vec<String>>) {
     let dirty: std::collections::HashSet<String> = form
         .dirty_labels()
@@ -108,7 +116,7 @@ fn rebase_baselines(form: &mut EditForm, fresh: &std::collections::BTreeMap<Stri
         .map(|l| l.to_ascii_lowercase())
         .collect();
     for f in form.fields.iter_mut() {
-        if f.label.eq_ignore_ascii_case("entryCSN") {
+        if server_maintained(&f.label) {
             continue;
         }
         let fresh_vals = fresh
@@ -1137,7 +1145,7 @@ impl UiState {
         };
         form.fields
             .iter()
-            .filter(|f| !f.label.eq_ignore_ascii_case("entryCSN"))
+            .filter(|f| !server_maintained(&f.label))
             .filter_map(|f| {
                 let fresh_vals = fresh
                     .iter()
@@ -4694,6 +4702,46 @@ mod write_routing_tests {
             ],
             baseline_csn: Some("csn-1".into()),
         }
+    }
+
+    /// The server-maintained meta fields hold the timestamp as shown
+    /// ("2026-12-08 11:30:43"), the re-read returns it raw ("20261208113043Z"),
+    /// and modifyTimestamp/modifiersName change on every write. None of them is
+    /// a change the other client made, so none may be listed as conflicting, and
+    /// a rebase must leave their display values alone.
+    #[test]
+    fn server_maintained_attrs_are_not_conflicts() {
+        let mut st = empty_state();
+        let mut form = form_cn_dirty_desc_clean();
+        let mut meta = form.fields[1].clone();
+        meta.label = "createTimestamp".into();
+        meta.editable = false;
+        meta.values = vec!["2026-12-08 11:30:43".into()];
+        meta.baseline = meta.values.clone();
+        let mut modified = meta.clone();
+        modified.label = "modifyTimestamp".into();
+        form.fields.push(meta);
+        form.fields.push(modified);
+        st.edit_form = Some(form);
+        let mut fresh: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        fresh.insert("cn".into(), vec!["theircn".into()]);
+        fresh.insert("description".into(), vec!["olddesc".into()]);
+        fresh.insert("createTimestamp".into(), vec!["20261208113043Z".into()]);
+        fresh.insert("modifyTimestamp".into(), vec!["20261215161539Z".into()]);
+
+        assert_eq!(
+            st.attrs_changed_since_baseline(&fresh),
+            vec!["cn".to_string()]
+        );
+
+        st.adopt_server_version(Some("csn-2".into()), &fresh);
+        let form = st.edit_form.as_ref().unwrap();
+        let ct = form
+            .fields
+            .iter()
+            .find(|f| f.label == "createTimestamp")
+            .unwrap();
+        assert_eq!(ct.values, vec!["2026-12-08 11:30:43".to_string()]);
     }
 
     #[test]
