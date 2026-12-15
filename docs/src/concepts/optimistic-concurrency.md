@@ -59,8 +59,9 @@ attributes your edit touches:
   edited. There is no safe automatic resolution here, so eDAPtor stops and
   opens the **"Entry changed"** dialog with three choices: **Reload** (discard
   your edits and re-read the current entry — the safe default), **Overwrite**
-  (re-assert against the fresh version and force your values through anyway),
-  or **Cancel** (keep editing, decide later). eDAPtor never picks a winner for
+  (re-assert against the fresh version and write your values in place of the
+  other client's values for the attributes you edited), or **Cancel** or Esc
+  (keep editing, decide later). eDAPtor never picks a winner for
   you when the same attribute is in play on both sides.
 
 The same assert-and-reconcile logic applies to every leg of a combined save —

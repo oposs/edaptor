@@ -44,7 +44,10 @@ accent colour, which ASCII cannot show.)*
   followed by its direct children in directory order. A child that is itself a
   container (e.g. a sub-OU) is marked with a `▸ ` prefix so it reads visually
   distinct from a plain entry; selecting it opens *its own* entry in the form for
-  editing — exactly like the `‹self›` row — it does not navigate the tree. Each
+  editing — exactly like the `‹self›` row — it does not navigate the tree.
+  Enter or a double-click opens the highlighted row; selecting an empty
+  container does not open its `‹self›` row by itself, so Enter is how you open
+  it. Each
   entry is shown with its profile **label** — for example `Bob Baker (bob)` from a
   `label = "{cn} ({uid})"` — rather than a raw DN (a sub-container without a
   matching label rule falls back to its RDN). Just start typing to filter the

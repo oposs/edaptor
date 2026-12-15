@@ -26,8 +26,10 @@ timeout_secs = 10                             # bound the TCP connect so an unre
   StartTLS after connecting. **Do not combine `start_tls = true` with an
   `ldaps://` URI** — `ldaps://` is already TLS, so layering StartTLS on top is a
   configuration error.
-- **`read_only`** — when `true`, all write actions in the TUI are disabled. Use
-  this for a safe browse-only session. (Because OpenLDAP exposes no per-entry
+- **`read_only`** — when `true`, all write actions in the TUI are disabled:
+  New, Copy, Save, Delete and the field editors are refused with a message on
+  the status line. An anonymous bind (`simple` without `bind_dn`) is read-only
+  too. Use this for a safe browse-only session. (Because OpenLDAP exposes no per-entry
   effective-rights signal, read-only is a global mode rather than something
   eDAPtor can decide per entry — see
   [LDAP Constraints](../concepts/ldap-constraints.md).)
