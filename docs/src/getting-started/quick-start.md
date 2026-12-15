@@ -45,7 +45,7 @@ pane is drawn with a double border.
 ```
 
 Move focus between panes with **Tab** and **Shift+Tab**. The key model is
-Alt-based: **Alt+R** refresh, **Alt+N** new, **Alt+D** delete, **Alt+S** save,
+Alt-based: **Alt+R** refresh, **Alt+N** new, **Alt+K** copy, **Alt+S** save,
 **Alt+C** cancel, and **Alt+X** quit.
 
 ## Next steps

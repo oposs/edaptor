@@ -18,7 +18,8 @@ use crate::ui::state::GuardTarget;
 use crate::ui::widget::{widget_for, Activation};
 use crate::ui::StartupAction;
 use crate::ui::{
-    Shared, ACTIVATE, COPY, CREATE, GUARD_NAV, RELOAD, REQUEST_QUIT, SAVE, SHOW_ERROR, STARTUP,
+    Shared, ACTIVATE, CANCEL_EDIT, COPY, CREATE, GUARD_NAV, RELOAD, REQUEST_QUIT, SAVE, SHOW_ERROR,
+    STARTUP,
 };
 use crate::workflows::create::{resolve_create_container, CreateContainer};
 use crate::workflows::save::PrepareSave;
@@ -31,6 +32,7 @@ fn init_status_line(r: Rect, state: Shared) -> Option<Box<dyn View>> {
             d.item("~Alt-N~ New", alt('n'), CREATE)
                 .item("~Alt-K~ Copy", alt('k'), COPY)
                 .item("~Alt-S~ Save", alt('s'), SAVE)
+                .item("~Alt-C~ Cancel", alt('c'), CANCEL_EDIT)
                 .item("~Alt-X~ Exit", alt('x'), REQUEST_QUIT)
         })
         .build();
@@ -59,6 +61,7 @@ fn init_menu_bar(r: Rect) -> Option<Box<dyn View>> {
             m.command_key("~N~ew", CREATE, alt('n'), "Alt-N")
                 .command_key("~C~opy", COPY, alt('k'), "Alt-K")
                 .command_key("~S~ave", SAVE, alt('s'), "Alt-S")
+                .command_key("Cancel ~e~dits", CANCEL_EDIT, alt('c'), "Alt-C")
                 .command_key("~R~eload", RELOAD, alt('r'), "Alt-R")
                 .command_key("E~x~it", REQUEST_QUIT, alt('x'), "Alt-X")
         })
@@ -373,6 +376,8 @@ pub(crate) fn dispatch(prog: &mut Program, cmd: Command, state: &Shared) {
         }
     } else if cmd == COPY {
         open_copy(state);
+    } else if cmd == CANCEL_EDIT {
+        state.borrow_mut().cancel_form();
     } else if cmd == SHOW_ERROR {
         // A concurrent-modification prompt takes precedence over a plain write error.
         // Borrow discipline: `take()` returns an owned `ConflictPrompt`, so no

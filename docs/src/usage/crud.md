@@ -1,10 +1,10 @@
 # Creating, Editing, Renaming, Deleting
 
-All four operations happen in the [three-pane TUI](three-pane.md) and end the
-same way: eDAPtor computes the exact change, shows you an LDIF preview, and only
-then applies it. The mechanics of that final step are described under
-[Change Flow](../concepts/change-flow.md); this page walks the four flows that
-lead into it.
+Creating, editing and renaming happen in the [three-pane TUI](three-pane.md)
+and end the same way: eDAPtor computes the exact change, shows you an LDIF
+preview, and only then applies it. The mechanics of that final step are
+described under [Change Flow](../concepts/change-flow.md); this page walks the
+flows that lead into it. Deleting is not supported yet.
 
 ## Editing an entry
 
@@ -32,7 +32,9 @@ read-only / system attributes are shown but not editable.
 7. Press **`Alt+S`** to save. eDAPtor diffs your edits against the original
    entry, builds the change, shows the LDIF preview, and applies it on
    confirmation. If nothing actually changed, it reports that instead of writing.
-8. Press **`Alt+C`** to cancel, reverting the form to the last-read values.
+8. Press **`Alt+C`** to cancel. The form drops your edits and reads the entry
+   from the server again, so it shows the directory's current values. In a
+   new-entry form, **`Alt+C`** closes the form without writing anything.
 
 ### Changing objectClasses
 
@@ -167,19 +169,9 @@ rename.
 
 ## Deleting an entry
 
-Press **`Alt+D`** in the **Entries** pane to delete the highlighted entry.
+eDAPtor cannot delete entries yet. Use `ldapdelete` or another LDAP tool.
 
-1. A confirmation overlay appears (`[Y]es` / `[N]o`).
-2. Confirm with **`Y`** to apply the delete; **`N`** (or `Esc`) aborts.
-3. After a successful delete the parent's entry list is recomputed locally. If
-   the parent is a recognized container class (an OU, for example), it stays in
-   the **DIT** tree even after losing its last child — now shown as an empty
-   container, not demoted. Only a parent that was in the tree *solely* because it
-   had children (not a recognized container class) disappears from the **DIT**
-   tree and reverts to being listed as a plain entry in its own parent's
-   **Entries** pane.
-
-All of create, edit, rename, and delete funnel through the same
+All of create, edit, and rename funnel through the same
 diff → ChangeSet → LDIF-preview → apply pipeline; see
 [Change Flow](../concepts/change-flow.md) for the details and for how write
 errors (such as `insufficientAccess`) are surfaced.

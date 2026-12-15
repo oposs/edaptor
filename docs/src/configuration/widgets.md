@@ -512,8 +512,8 @@ attribute deletions — are sent as a single atomic LDAP `ModifyRequest`.
 ### Reverting objectClass changes
 
 To abandon objectClass changes without saving, press **Alt+C** in the edit
-form — the popup closes, all injected fields disappear, and the form returns to
-the server's current state.
+form: the form reads the entry from the server again, so the added classes and
+the fields they brought in disappear.
 
 ## `sambaSID` auto-generate (auto-injected)
 

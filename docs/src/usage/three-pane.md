@@ -139,23 +139,17 @@ Moving focus off the form pane while it has unsaved edits opens the dirty-guard
 (see [Creating, Editing, Renaming, Deleting](crud.md)).
 
 Key hints live in the single **status line** at the bottom of the screen rather
-than in the pane borders (the narrow panes would clip them). The status line
-follows focus and shows, in order:
+than in the pane borders (the narrow panes would clip them). It shows, from left
+to right:
 
-- a `[read-only]` tag when the session is read-only;
-- the transient status message (e.g. `Saved.` / `Created.`) when there is one;
-- the **focused pane's hotkeys**:
-  - DIT — `↑↓ Move · ←→ Fold · Alt+R Refresh`
-  - Entries — `↑↓ Select · Type to search · Alt+N New · Alt+K Copy · Alt+D Del`
-  - Entry — **dynamic hints** that update with the focused field's type and
-    state (e.g. `↑↓ move · Enter next field` for a plain text field,
-    `Enter add · Ctrl-J newline · Backspace empties→removes · ↑↓ move`
-    for an inline multi-value list, `any key: open picker · ↑↓ move` for a
-    launch field such as `objectClass` or `memberOf`). `Alt+S Save · Alt+C Cancel`
-    are always available.
-- `Alt+X Quit`, so the global quit is discoverable from anywhere;
-- last, the current DN with a trailing `*` when the form has unsaved edits.
+- the global keys `Alt-N New · Alt-K Copy · Alt-S Save · Alt-C Cancel · Alt-X Exit`
+  (also in the **File** menu, with **Alt+R** Reload);
+- the transient status message (e.g. `Saved.`, `Changes discarded.`) when
+  there is one, else a **dynamic hint** for the focused field, e.g.
+  `↑↓ move · Enter next field` for a plain text field,
+  `Enter add · Ctrl-J newline · Backspace empties→removes · ↑↓ move` for an
+  inline multi-value list, or `any key: open picker · ↑↓ move` for a launch
+  field such as `objectClass` or `memberOf`.
 
-In read-only mode the write keys (`Alt+N`, `Alt+D`, `Alt+S`, `Alt+C`) are
-dropped from the hints, and the form renders its fields as non-editable;
-`Alt+R Refresh` remains available because it only re-reads.
+The form's title shows the entry's DN, with a trailing `*` while the form has
+unsaved edits. In read-only mode the form renders its fields as non-editable.
