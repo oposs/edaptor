@@ -41,7 +41,8 @@ pub fn plan_create(
         return CreatePrep::Error("The RDN attribute must have a value.".to_string());
     }
     let (dn, attrs) = build_add_entry(profile, container, rdn_value.trim(), edited);
-    let oc_refs: Vec<&str> = profile.object_classes.iter().map(String::as_str).collect();
+    let ocs = create_object_classes(profile, edited);
+    let oc_refs: Vec<&str> = ocs.iter().map(String::as_str).collect();
     let full = EditEntry {
         dn: dn.clone(),
         attrs: attrs.clone(),
@@ -404,10 +405,40 @@ pub fn resolve_profile_arg(
 /// Compose the DN and attribute set for a new entry of `profile`'s object class.
 ///
 /// The DN is `<rdn_attr>=<rdn_value>,<container_dn>`. The attribute set is the
-/// edited form's non-empty attributes merged with the canonical objectClass set
-/// `["top"] + profile.object_classes` (deduped, case-insensitive; the server fills
-/// in inherited superclasses) and the RDN attribute (ensuring it carries the RDN
+/// edited form's non-empty attributes, its objectClass set from
+/// [`create_object_classes`], and the RDN attribute (ensuring it carries the RDN
 /// value even if the form omitted it). Pure.
+/// The objectClass set a new entry is written with: `"top"` first, then the
+/// classes of the form's objectClass field (what the class picker shows), deduped
+/// case-insensitively. A form without objectClass values falls back to the
+/// profile's classes. Before #51 the profile's classes were always used, so a
+/// class added or removed in the picker of a create form was silently ignored.
+pub fn create_object_classes(profile: &EntryProfile, edited: &EditEntry) -> Vec<String> {
+    let from_form: Vec<String> = edited
+        .attrs
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("objectClass"))
+        .map(|(_, vs)| {
+            vs.iter()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let source = if from_form.is_empty() {
+        &profile.object_classes
+    } else {
+        &from_form
+    };
+    let mut oc: Vec<String> = vec!["top".to_string()];
+    for c in source {
+        if !oc.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+            oc.push(c.clone());
+        }
+    }
+    oc
+}
+
 pub fn build_add_entry(
     profile: &EntryProfile,
     container_dn: &str,
@@ -429,13 +460,11 @@ pub fn build_add_entry(
         }
     }
 
-    // Fixed objectClass set: "top" first, then each profile class, deduped case-insensitively.
-    let mut oc: Vec<String> = vec!["top".to_string()];
-    for c in &profile.object_classes {
-        if !oc.iter().any(|x| x.eq_ignore_ascii_case(c)) {
-            oc.push(c.clone());
-        }
-    }
+    // The objectClass set the form shows (edited with the class picker), or the
+    // profile's when the form carries none. Drop the form's own spelling of the
+    // key first so exactly one objectClass entry remains.
+    let oc = create_object_classes(profile, edited);
+    attrs.retain(|k, _| !k.eq_ignore_ascii_case("objectClass"));
     attrs.insert("objectClass".to_string(), oc);
 
     // Ensure the RDN attribute carries the RDN value.
@@ -679,6 +708,30 @@ mod tests {
         assert_eq!(attrs.get("cn"), Some(&vec!["Alice".to_string()]));
         assert_eq!(attrs.get("sn"), Some(&vec!["Adams".to_string()]));
         assert!(!attrs.contains_key("description"));
+    }
+
+    #[test]
+    fn build_add_uses_the_forms_object_classes() {
+        // #51: a class added in the create form's picker must be written; before,
+        // the profile's set silently replaced it.
+        let mut e = edited();
+        e.attrs.insert(
+            "objectclass".into(),
+            vec!["top".into(), "inetOrgPerson".into(), "posixAccount".into()],
+        );
+        let (_, attrs) = build_add_entry(&profile(), "ou=people,dc=example,dc=org", "alice", &e);
+        assert_eq!(
+            attrs.get("objectClass"),
+            Some(&vec![
+                "top".to_string(),
+                "inetOrgPerson".to_string(),
+                "posixAccount".to_string()
+            ])
+        );
+        assert!(
+            !attrs.contains_key("objectclass"),
+            "exactly one objectClass key"
+        );
     }
 
     #[test]

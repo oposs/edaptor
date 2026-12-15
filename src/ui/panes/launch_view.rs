@@ -124,6 +124,13 @@ impl LaunchValueView {
         if is_nav {
             return; // leave for the pane's field-navigation logic
         }
+        // Escape means "back out", never "open the editor" (#51: Escape on the
+        // objectClass row opened the class picker, and the following Enter added
+        // a class). A key held with Alt or Ctrl is a shortcut for the menu or the
+        // status line, not a request to edit this field.
+        if k.key == Key::Esc || k.modifiers.alt || k.modifiers.ctrl {
+            return;
+        }
         self.activate = true;
         ev.clear();
     }
@@ -309,6 +316,35 @@ mod tests {
         let mut ev = Event::KeyDown(KeyEvent::from(Key::Enter));
         v.on_key(&mut ev);
         assert!(v.take_activate());
+    }
+
+    #[test]
+    fn escape_does_not_request_activation() {
+        let mut v = view();
+        let mut ev = Event::KeyDown(KeyEvent::from(Key::Esc));
+        v.on_key(&mut ev);
+        assert!(!v.take_activate(), "Escape must not open the editor");
+        assert!(!ev.is_nothing(), "Escape is left for the pane");
+    }
+
+    #[test]
+    fn modified_keys_do_not_request_activation() {
+        let mut v = view();
+        for mods in [
+            tv::KeyModifiers {
+                alt: true,
+                ..Default::default()
+            },
+            tv::KeyModifiers {
+                ctrl: true,
+                ..Default::default()
+            },
+        ] {
+            let mut ev = Event::KeyDown(KeyEvent::new(Key::Char('s'), mods));
+            v.on_key(&mut ev);
+            assert!(!v.take_activate(), "{mods:?}-key must not open the editor");
+            assert!(!ev.is_nothing(), "{mods:?}-key is left for the shortcuts");
+        }
     }
 
     #[test]
