@@ -943,6 +943,51 @@ impl UiState {
         self.reread(dn, ocs);
     }
 
+    /// Alt+C: throw the open form's unsaved state away.
+    ///
+    /// An edit form is dropped and its entry read again from the server, so
+    /// values, objectClass changes and the fields they injected all go back to
+    /// what the directory holds. The re-read picks the profile from the classes
+    /// the entry was loaded with (the objectClass field's baseline), not from
+    /// classes the picker added since. A create form is closed without writing;
+    /// the entry list then opens its first entry again, as after any other
+    /// emptied form pane.
+    pub fn cancel_form(&mut self) {
+        self.begin_operator_action();
+        let Some(form) = self.edit_form.as_ref() else {
+            self.status = "Nothing to cancel.".into();
+            return;
+        };
+        match &form.mode {
+            crate::workflows::edit_form::FormMode::Create { .. } => {
+                self.edit_form = None;
+                self.current_leaf = None;
+                self.list_dirty = true;
+                self.form_needs_render = true;
+                self.status = "New entry discarded.".into();
+            }
+            crate::workflows::edit_form::FormMode::Edit => {
+                let dn = form.dn.clone();
+                let dirty = form.is_dirty();
+                let ocs = form
+                    .fields
+                    .iter()
+                    .find(|f| f.label.eq_ignore_ascii_case("objectClass"))
+                    .map(|f| f.baseline.clone())
+                    .filter(|b| !b.is_empty())
+                    .unwrap_or_else(|| form.object_classes.clone());
+                self.edit_form = None;
+                self.form_needs_render = true;
+                self.reread(&dn, &ocs);
+                self.status = if dirty {
+                    "Changes discarded.".into()
+                } else {
+                    "No changes to discard.".into()
+                };
+            }
+        }
+    }
+
     /// Submit a base-scope re-read of `dn`, selecting a profile by `ocs`.
     ///
     /// Deliberately does NOT clear `status`. This is the write path's re-read:
@@ -3693,6 +3738,69 @@ mod tests {
         });
 
         assert_eq!(st.status, "Saved.");
+    }
+
+    // -- cancel_form (Alt+C) ------------------------------------------------
+
+    fn cancel_state() -> UiState {
+        let structure = Structure::build(
+            "dc=x",
+            vec![
+                si("dc=x", None),
+                si("ou=p,dc=x", None),
+                si("uid=a,ou=p,dc=x", Some("A")),
+            ],
+        );
+        let schema = SchemaModel::from_raw(&RawSubschema::default());
+        UiState::new_for_test(structure, schema, "dc=x".into(), Vec::new(), Vec::new())
+    }
+
+    #[test]
+    fn cancel_drops_a_dirty_edit_form_and_keeps_the_entry_open() {
+        let mut st = cancel_state();
+        st.current_leaf = Some("uid=a,ou=p,dc=x".into());
+        st.edit_form = Some(crate::ui::test_support::dirty_form("uid=a,ou=p,dc=x"));
+        st.cancel_form();
+        assert!(
+            st.edit_form.is_none(),
+            "the edited form is dropped for a re-read"
+        );
+        assert_eq!(st.current_leaf.as_deref(), Some("uid=a,ou=p,dc=x"));
+        assert!(st.form_needs_render);
+        assert_eq!(st.status, "Changes discarded.");
+    }
+
+    #[test]
+    fn cancel_on_a_clean_edit_form_says_there_was_nothing_to_discard() {
+        let mut st = cancel_state();
+        let mut form = crate::ui::test_support::dirty_form("uid=a,ou=p,dc=x");
+        form.fields[0].values = form.fields[0].baseline.clone();
+        st.edit_form = Some(form);
+        st.cancel_form();
+        assert_eq!(st.status, "No changes to discard.");
+    }
+
+    #[test]
+    fn cancel_closes_a_create_form_without_writing() {
+        let mut st = cancel_state();
+        let mut form = crate::ui::test_support::dirty_form("uid=new,ou=p,dc=x");
+        form.mode = crate::workflows::edit_form::FormMode::Create {
+            profile_idx: 0,
+            container: "ou=p,dc=x".into(),
+        };
+        st.edit_form = Some(form);
+        st.cancel_form();
+        assert!(st.edit_form.is_none());
+        assert!(st.current_leaf.is_none());
+        assert!(st.list_dirty, "the list rebuild re-opens an entry");
+        assert_eq!(st.status, "New entry discarded.");
+    }
+
+    #[test]
+    fn cancel_without_a_form_says_so() {
+        let mut st = cancel_state();
+        st.cancel_form();
+        assert_eq!(st.status, "Nothing to cancel.");
     }
 
     /// By contrast, reading a genuinely DIFFERENT entry — the operator navigating

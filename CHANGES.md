@@ -7,10 +7,12 @@ All notable changes to eDAPtor are documented here. The format follows
 ## [Unreleased]
 
 ### New
+- **Alt+C (File → Cancel edits) throws away unsaved changes in the entry form.** The entry is read from the server again, so edited values, added or removed object classes and the fields they brought in go back to what the directory holds. In a new-entry form, Alt+C closes the form without writing anything.
 
 ### Changed
 
 ### Fixed
+- **The documentation described Alt+D as deleting an entry, but the key did nothing.** eDAPtor cannot delete entries yet; the docs now say so.
 
 ## 1.10.0 - 2026-12-15
 
