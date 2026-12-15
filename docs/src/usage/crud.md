@@ -1,10 +1,11 @@
 # Creating, Editing, Renaming, Deleting
 
-Creating, editing and renaming happen in the [three-pane TUI](three-pane.md)
-and end the same way: eDAPtor computes the exact change, shows you an LDIF
-preview, and only then applies it. The mechanics of that final step are
-described under [Change Flow](../concepts/change-flow.md); this page walks the
-flows that lead into it. Deleting is not supported yet.
+All four operations happen in the [three-pane TUI](three-pane.md). Creating,
+editing and renaming end the same way: eDAPtor computes the exact change, shows
+you an LDIF preview, and only then applies it. Deleting asks for confirmation in
+a dialog of its own. The mechanics of the final step are described under
+[Change Flow](../concepts/change-flow.md); this page walks the flows that lead
+into it.
 
 ## Editing an entry
 
@@ -169,7 +170,45 @@ rename.
 
 ## Deleting an entry
 
-eDAPtor cannot delete entries yet. Use `ldapdelete` or another LDAP tool.
+Press **`Alt+D`** (or **File → Delete**) to delete the entry open in the form.
+The form must hold a saved entry without unsaved edits: save (**Alt+S**) or
+cancel (**Alt+C**) your changes first; a new-entry form is closed with
+**Alt+C** instead. In a read-only session Alt+D does nothing but say so.
+
+1. eDAPtor looks for groups that list the entry. Which attributes it checks
+   comes from the `picker` and `membership` widgets in your config: a group's
+   `member` (or `uniqueMember`) that holds the entry's DN, a `memberUid` that
+   holds its `uid`, and so on.
+2. The **Delete entry** dialog shows the DN, *This cannot be undone.*, and the
+   groups the entry is also removed from (the first eight, then *… and N more*).
+3. If the entry's profile declares a [companion](../configuration/companion.md)
+   (such as a user-private group) and it exists, the dialog offers **Also delete
+   the companion group**. The box is ticked when the companion lists no members
+   other than this entry; when it has other members it starts unticked and the
+   dialog says *(it has other members)*.
+4. **Cancel** is the default: **Enter** or **Esc** closes the dialog without
+   deleting anything. Choose **Delete** (Tab to it, or press **D**) to go ahead.
+
+eDAPtor removes the entry from each listed group, deletes the companion if it
+was ticked, and deletes the entry last. When the server supports transactions
+this is one change that either lands completely or not at all; otherwise the
+steps run one after the other and stop at the first failure, and the error
+names the steps that were already written.
+
+The delete is refused, and nothing is deleted, when:
+
+- another client changed the entry after eDAPtor read it. The entry is read
+  again so you can look at it, and Alt+D deletes it once you are sure;
+- the entry still has children (*Operation not allowed on non-leaf entry*).
+  eDAPtor never deletes a subtree: delete the children first.
+
+After a successful delete the status line says what went, for example
+`Deleted uid=bob,ou=people,dc=example,dc=org and 2 group references.`, the
+form is cleared and the **Entries** pane moves on to its first entry. A parent
+that is a recognized container class (an OU, for example) stays in the **DIT**
+tree even after losing its last child. A parent that was in the tree only
+because it had children drops out of the tree and is listed as a plain entry in
+its own parent's **Entries** pane.
 
 All of create, edit, and rename funnel through the same
 diff → ChangeSet → LDIF-preview → apply pipeline; see

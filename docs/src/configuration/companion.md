@@ -31,6 +31,13 @@ is. Against a server without transaction support, eDAPtor falls back to creating
 **companion first, then the primary**; if the companion fails, the primary is not created.
 Both entries are shown in the create confirmation before anything is written.
 
+## Deleting
+
+When you delete an entry with **Alt+D**, eDAPtor works out its companion's DN from the
+`rdn_attr` template and the entry's current values and, if that entry exists, offers to
+delete it too. The offer starts ticked only when the companion lists no members other
+than the entry being deleted. See [Deleting an entry](../usage/crud.md#deleting-an-entry).
+
 ## Server requirement: uniqueness rules must not forbid the shared value
 
 A user-private group shares its `gidNumber` with the account that owns it. That is

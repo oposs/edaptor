@@ -7,12 +7,12 @@ All notable changes to eDAPtor are documented here. The format follows
 ## [Unreleased]
 
 ### New
+- **Alt+D (File → Delete) deletes the entry open in the form, after a confirmation dialog that lists the groups it is also removed from.** Its `member`, `uniqueMember` or `memberUid` values in those groups are removed in the same change, and a companion such as a user-private group can be deleted along with it (ticked when nobody else is in it). An entry that still has children, or that another client changed after it was read, is not deleted.
 - **Alt+C (File → Cancel edits) throws away unsaved changes in the entry form.** The entry is read from the server again, so edited values, added or removed object classes and the fields they brought in go back to what the directory holds. In a new-entry form, Alt+C closes the form without writing anything.
 
 ### Changed
 
 ### Fixed
-- **The documentation described Alt+D as deleting an entry, but the key did nothing.** eDAPtor cannot delete entries yet; the docs now say so.
 
 ## 1.10.0 - 2026-12-15
 
