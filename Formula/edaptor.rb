@@ -6,35 +6,35 @@
 class Edaptor < Formula
   desc "Schema-driven terminal editor for OpenLDAP directories"
   homepage "https://github.com/oposs/edaptor"
-  version "1.9.0"
+  version "1.10.0"
   license "MIT"
 
   # BOTTLE-START
   bottle do
-    root_url "https://github.com/oposs/edaptor/releases/download/v1.9.0"
-    sha256 cellar: :any_skip_relocation, arm64_big_sur: "7573f22e4f15788ed77884c2fdb6a0651b895b442f1696c46ad2f907eac13af1"
+    root_url "https://github.com/oposs/edaptor/releases/download/v1.10.0"
+    sha256 cellar: :any_skip_relocation, arm64_big_sur: "48ae8cc68940b24204360aaf7871350b15cf0b64a9d5dc219239286f8441e0b0"
   end
   # BOTTLE-END
 
   on_macos do
     on_arm do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "f5e9e20a2592121d696e2558de5703f2fd9c2c05e84153fa21e4476e9b2f42b0" # mac-arm
+      sha256 "f1fe6491cfd60b3c843d7c640b7ae8cf800da391bffa0e19ebe5e3f179646a0c" # mac-arm
     end
     on_intel do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "cfc2901a2cbe4141fde99b7c19935ab6b77e9bb87b57378d191000ca0fa9edff" # mac-x86
+      sha256 "82a956b91450ee4b4ab9f36359682d3a83237d865be5fdd5909927479b8339d8" # mac-x86
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "a8a5bd956a319bd226e0ba3f36ca7576d676300678d1f82f0bb1242ef145e2ab" # linux-x86
+      sha256 "f73192fc3a7aa1cbb9351e37746ebb72ac864de4ebdf04ab2a001b9efc32a9e7" # linux-x86
     end
     on_arm do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "9ab9808659f82ad1ef72e0f862c9ece867dcffc6419820bd1218e1c34373951b" # linux-arm
+      sha256 "6dc30c7510a726e3229cb8c81f71aa71b095d71a7d1ea0e9d769063301cfc0ac" # linux-arm
     end
   end
 
