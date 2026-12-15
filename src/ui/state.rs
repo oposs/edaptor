@@ -163,6 +163,9 @@ pub struct UiState {
     /// recomputed when its inputs change; a value the operator typed (or an
     /// emptied field) differs from it and is left alone. Cleared by `open_create`.
     pub computed_written: std::collections::BTreeMap<String, String>,
+    /// Index of the profile a Copy (#45) runs its create form under, once one
+    /// was installed (see [`UiState::install_copy_profile`]). One slot, reused.
+    pub copy_profile_idx: Option<usize>,
     /// Async write flow (validate/diff/submit/correlate).
     pub write_flow: WriteFlow,
     /// Async autonumber allocation flow (scan + pick next-free).
@@ -292,6 +295,7 @@ impl UiState {
             live_templates: std::collections::BTreeMap::new(),
             computed_defaults: std::collections::BTreeMap::new(),
             computed_written: std::collections::BTreeMap::new(),
+            copy_profile_idx: None,
             write_flow: WriteFlow::new(),
             alloc_flow: AllocFlow::new(),
             search_flow: SearchFlow::new(),
@@ -915,6 +919,25 @@ impl UiState {
     /// a message describing the previous action no longer describes what is on
     /// screen. The write path calls the private [`reread`] instead, which does
     /// not clear — see the note there.
+    /// Put `profile` (from `workflows::copy::copy_profile`) into the Copy slot at
+    /// the end of the profile list and return its index. The slot is reused, so
+    /// repeated copies do not grow the list; the profile has no object classes
+    /// and no `search_base`, so no entry or container lookup ever picks it.
+    pub fn install_copy_profile(&mut self, profile: crate::config::EntryProfile) -> usize {
+        match self.copy_profile_idx {
+            Some(i) if i < self.profiles.len() => {
+                self.profiles[i] = profile;
+                i
+            }
+            _ => {
+                self.profiles.push(profile);
+                let i = self.profiles.len() - 1;
+                self.copy_profile_idx = Some(i);
+                i
+            }
+        }
+    }
+
     pub fn reread_public(&mut self, dn: &str, ocs: &[String]) {
         self.begin_operator_action();
         self.reread(dn, ocs);
@@ -1822,6 +1845,7 @@ pub(crate) fn bootstrap(config: Config, password: String) -> Result<UiState> {
         live_templates: std::collections::BTreeMap::new(),
         computed_defaults: std::collections::BTreeMap::new(),
         computed_written: std::collections::BTreeMap::new(),
+        copy_profile_idx: None,
         write_flow: WriteFlow::new(),
         alloc_flow: AllocFlow::new(),
         search_flow: SearchFlow::new(),

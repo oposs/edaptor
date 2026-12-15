@@ -6,6 +6,7 @@
 //! (`crate::ui`).
 
 pub mod alloc_flow;
+pub mod copy;
 pub mod create;
 pub mod edit_form;
 pub mod form_model;
