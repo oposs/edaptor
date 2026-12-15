@@ -146,7 +146,7 @@ follows focus and shows, in order:
 - the transient status message (e.g. `Saved.` / `Created.`) when there is one;
 - the **focused pane's hotkeys**:
   - DIT — `↑↓ Move · ←→ Fold · Alt+R Refresh`
-  - Entries — `↑↓ Select · Type to search · Alt+N New · Alt+D Del`
+  - Entries — `↑↓ Select · Type to search · Alt+N New · Alt+K Copy · Alt+D Del`
   - Entry — **dynamic hints** that update with the focused field's type and
     state (e.g. `↑↓ move · Enter next field` for a plain text field,
     `Enter add · Ctrl-J newline · Backspace empties→removes · ↑↓ move`

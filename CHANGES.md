@@ -7,6 +7,7 @@ All notable changes to eDAPtor are documented here. The format follows
 ## [Unreleased]
 
 ### New
+- **Copy an entry with Alt+K (File → Copy).** The open entry is copied into a new-entry form in the same container, with its object classes and values, such as a group's members. The name is left empty, `{next:…}` numbers are allocated afresh, computed and templated defaults are filled again, and passwords and read-only attributes are not copied. (#45)
 
 ### Changed
 

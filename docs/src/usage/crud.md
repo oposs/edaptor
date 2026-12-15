@@ -125,6 +125,28 @@ profile, skipping the browse-and-navigate step:
 The form, defaults, autonumber, password entry, confirmation and write are exactly the
 interactive create flow — `tui-create` only chooses which form opens.
 
+
+## Copying an entry
+
+Press **`Alt+K`** (or **File → Copy**) while an entry is open in the form to
+start a new entry from it. The copy opens as a create form in the same container
+as the original. Nothing is written until you save it.
+
+The copy keeps the original's object classes and attribute values (a group's
+members, a user's shell and groups, …), except:
+
+- the name: the RDN value (for example the `cn` of a group) is empty, so you type
+  the new one;
+- attributes whose profile default is not a fixed value: `{next:…}` numbers such
+  as `uidNumber` / `gidNumber` are allocated afresh, `{auto:sambaSID}` is
+  computed again, and `{attr}` templates such as `homeDirectory = "/home/{uid}"`
+  follow the new values;
+- passwords, read-only and server-maintained attributes (for example `memberOf`).
+
+Copy works for any entry. An entry that matches no profile is copied without
+defaults: every value except the name is taken over as it is. Save or discard
+unsaved edits before you copy an entry.
+
 ## Renaming (ModRdn)
 
 eDAPtor has no separate "rename" command — a rename is just an edit of the
