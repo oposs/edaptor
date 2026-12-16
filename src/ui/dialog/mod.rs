@@ -58,10 +58,61 @@ pub fn vanished_decision(answer: Command) -> VanishedDecision {
     }
 }
 
+/// The user's answer to the concurrent-modification dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictDecision {
+    Reload,
+    Overwrite,
+    KeepEditing,
+}
+
+/// Map a conflict dialog's returned command to a decision. `NO`=Reload,
+/// `YES`=Overwrite, anything else (incl. `CANCEL` / Esc) = Keep editing.
+pub fn conflict_decision(answer: Command) -> ConflictDecision {
+    if answer == Command::NO {
+        ConflictDecision::Reload
+    } else if answer == Command::YES {
+        ConflictDecision::Overwrite
+    } else {
+        ConflictDecision::KeepEditing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tvision_rs::Command;
+
+    // --- conflict dialog ---
+
+    /// Every button must end the modal loop: a tvision Dialog closes only on
+    /// OK / CANCEL / YES / NO, so a custom command leaves the dialog open and
+    /// the button does nothing (the old Overwrite and Cancel buttons).
+    #[test]
+    fn every_conflict_button_ends_the_dialog() {
+        let closing = [Command::OK, Command::CANCEL, Command::YES, Command::NO];
+        for (label, cmd) in conflict::BUTTONS {
+            assert!(closing.contains(&cmd), "{label} must end the dialog");
+        }
+    }
+
+    #[test]
+    fn conflict_buttons_map_to_their_decisions() {
+        let by_label = |l: &str| {
+            conflict::BUTTONS
+                .iter()
+                .find(|(label, _)| label.contains(l))
+                .map(|(_, c)| conflict_decision(*c))
+        };
+        assert_eq!(by_label("eload"), Some(ConflictDecision::Reload));
+        assert_eq!(by_label("verwrite"), Some(ConflictDecision::Overwrite));
+        assert_eq!(by_label("ancel"), Some(ConflictDecision::KeepEditing));
+        // Esc posts CANCEL: it must keep the edits, never discard them.
+        assert_eq!(
+            conflict_decision(Command::CANCEL),
+            ConflictDecision::KeepEditing
+        );
+    }
 
     // --- guard_decision unit tests ---
 

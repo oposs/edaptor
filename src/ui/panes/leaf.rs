@@ -6,8 +6,8 @@
 //! another client just created is findable without a restart.
 
 use tvision_rs::{
-    self as tv, delegate, Context, Event, FieldValue, FindMode, Group, Key, ListBox, ListViewer,
-    Rect, ScrollBar, View,
+    self as tv, delegate, Command, Context, Event, FieldValue, FindMode, Group, Key, ListBox,
+    ListViewer, Rect, ScrollBar, View,
 };
 
 use crate::ui::state::HighlightPlan;
@@ -296,6 +296,13 @@ impl View for LeafPane {
             return;
         }
 
+        // Enter on a row opens it even when the highlight did not move (see the
+        // LIST_ITEM_SELECTED handling below). Taken before the list sees it:
+        // tvision's ListViewer commits only on Space and double-click, and in
+        // find mode Space is a query character (oetiker/tvision-rs#48).
+        let enter = matches!(ev, Event::KeyDown(k) if k.key == Key::Enter
+            && !k.modifiers.ctrl && !k.modifiers.alt);
+
         // Delegate: the focused ListBox handles arrow/page navigation and, via its
         // find mode, accumulates the type-to-find query (Backspace widens, Esc
         // clears) and broadcasts `Command::LIST_FIND_CHANGED`.
@@ -322,6 +329,23 @@ impl View for LeafPane {
             // be findable without a restart.
             self.state.borrow_mut().set_leaf_search(cur);
             self.repopulate(ctx);
+        }
+
+        // Enter, or a double-click on a row (the ListBox broadcasts
+        // LIST_ITEM_SELECTED), opens it even when the highlight did not move: the
+        // only way to open an empty container's `‹self›` row, which the
+        // highlight plan leaves highlighted but never opens by itself.
+        let committed = enter
+            || matches!(
+                ev,
+                Event::Broadcast { command, source }
+                    if *command == Command::LIST_ITEM_SELECTED && *source == Some(self.list_id)
+            );
+        if committed {
+            self.last_sel = -1;
+            if enter {
+                ev.clear();
+            }
         }
 
         // Report a new highlight. The ListBox CONSUMES (clears) Up/Down keys, so
@@ -1063,6 +1087,72 @@ mod tests {
             Some(("ou=p,dc=x".to_string(), Vec::new())),
             "the rebuild's row-0 refocus must not be reported as a fresh \
              selection onto the container's ‹self› row"
+        );
+    }
+
+    /// An empty container lists only its `‹self›` row. The highlight plan leaves
+    /// it highlighted without opening it (the form keeps the entry that was open
+    /// elsewhere), and Up/Down cannot move off a single row, so Enter is the only
+    /// way to open the container from the keyboard: the ListBox's
+    /// LIST_ITEM_SELECTED must request the highlighted row even though the
+    /// highlight did not move.
+    #[test]
+    fn enter_opens_the_self_row_of_an_empty_container() {
+        let inputs = vec![
+            si("dc=x"),
+            si("ou=e,dc=x"),
+            si("ou=p,dc=x"),
+            si("cn=a,ou=p,dc=x"),
+        ];
+        let structure = Structure::build("dc=x", inputs);
+        let schema = SchemaModel::from_raw(&RawSubschema::default());
+        let mut st =
+            UiState::new_for_test(structure, schema, "dc=x".into(), Vec::new(), Vec::new());
+        st.current_branch = Some("ou=e,dc=x".into());
+        st.current_leaf = Some("cn=a,ou=p,dc=x".into());
+        st.list_dirty = true;
+        let shared: Shared = Rc::new(RefCell::new(st));
+        let mut pane = LeafPane::new(Rect::new(0, 0, 30, 10), shared.clone());
+        refresh(&mut pane);
+        assert_eq!(pane.list_text_for_test().len(), 1, "only the ‹self› row");
+        assert_eq!(
+            shared.borrow().requested_leaf,
+            None,
+            "a rebuild opens nothing"
+        );
+
+        let mut out: VecDeque<Event> = VecDeque::new();
+        let mut timers = tv::timer::TimerQueue::new();
+        let mut deferred: Vec<tv::Deferred> = Vec::new();
+        let mut ctx = tv::Context::new(&mut out, &mut timers, 0, &mut deferred);
+        let mut enter = Event::KeyDown(tv::KeyEvent::from(tv::Key::Enter));
+        pane.handle_event(&mut enter, &mut ctx);
+        assert!(enter.is_nothing(), "Enter is consumed");
+        assert_eq!(
+            shared
+                .borrow()
+                .requested_leaf
+                .as_ref()
+                .map(|(dn, _)| dn.as_str()),
+            Some("ou=e,dc=x"),
+            "Enter opens the container's own entry"
+        );
+
+        // A double-click (the list's LIST_ITEM_SELECTED) does the same.
+        shared.borrow_mut().requested_leaf = None;
+        let mut picked = Event::Broadcast {
+            command: Command::LIST_ITEM_SELECTED,
+            source: Some(pane.list_id),
+        };
+        pane.handle_event(&mut picked, &mut ctx);
+        assert_eq!(
+            shared
+                .borrow()
+                .requested_leaf
+                .as_ref()
+                .map(|(dn, _)| dn.as_str()),
+            Some("ou=e,dc=x"),
+            "a double-click opens the container's own entry"
         );
     }
 

@@ -148,9 +148,36 @@ pub(crate) fn strip_sentinel_from_attrs(
     }
 }
 
+/// Why `cmd` cannot run in a read-only session (`[server] read_only = true` or
+/// an anonymous bind), as status-line text; `None` when it may run. Alt+D has
+/// its own refusal in `workflows::delete`.
+pub(crate) fn read_only_refusal(cmd: Command, read_only: bool) -> Option<&'static str> {
+    if !read_only {
+        return None;
+    }
+    if cmd == SAVE {
+        Some("Read-only session: cannot save.")
+    } else if cmd == CREATE || cmd == STARTUP {
+        Some("Read-only session: cannot create entries.")
+    } else if cmd == COPY {
+        Some("Read-only session: cannot copy entries.")
+    } else if cmd == ACTIVATE {
+        Some("Read-only session: cannot edit.")
+    } else {
+        None
+    }
+}
+
 /// The single seam that opens modal dialogs (has `&mut Program`). Triggered by
 /// commands posted from panes / the pump.
 pub(crate) fn dispatch(prog: &mut Program, cmd: Command, state: &Shared) {
+    let refused = read_only_refusal(cmd, state.borrow().read_only);
+    if let Some(msg) = refused {
+        let mut st = state.borrow_mut();
+        st.begin_operator_action();
+        st.status = msg.into();
+        return;
+    }
     if cmd == SAVE {
         // Pressing Save is the action; whatever the status line reported — a save
         // confirmation, "No changes.", a validation error — described the
@@ -390,12 +417,17 @@ pub(crate) fn dispatch(prog: &mut Program, cmd: Command, state: &Shared) {
         if let Some(c) = conflict {
             let (view, focus) = crate::ui::dialog::conflict::build(&c.text);
             let answer = prog.exec_view_focused(view, focus);
-            if answer == crate::ui::dialog::conflict::OVERWRITE {
-                // Force our version: adopt the fresh CSN learned on re-read, then
-                // re-run the ordinary save path (which now asserts the current
-                // version, so the write is accepted and our values win).
-                force_overwrite(prog, state, c.quit_after, c.fresh_csn);
-            } else if answer == Command::CANCEL {
+            let decision = crate::ui::dialog::conflict_decision(answer);
+            if decision == crate::ui::dialog::ConflictDecision::Overwrite {
+                // Force our version: adopt the server's current version (CSN and
+                // values) as the baseline, then re-run the ordinary save path. It
+                // asserts the current version, so the write is accepted, and its
+                // diff replaces the other client's values with ours.
+                state
+                    .borrow_mut()
+                    .adopt_server_version(c.fresh_csn, &c.fresh_values);
+                let _ = do_save(prog, state, None, c.quit_after);
+            } else if decision == crate::ui::dialog::ConflictDecision::Reload {
                 // Reload: discard our edits and re-read the entry fresh.
                 let ocs = state
                     .borrow()
@@ -897,32 +929,6 @@ fn do_save(
             SaveOutcome::Submitted
         }
     }
-}
-
-/// Force our version onto the server after an overlapping concurrent modification.
-///
-/// The operator chose "Overwrite" in the conflict dialog: adopt the fresh
-/// `entryCSN` learned during the re-read (so the assertion now matches the current
-/// server version) and re-run the ordinary save path. `do_save` re-prepares, shows
-/// the LDIF confirmation once more, and submits — keeping our values, which now win
-/// over the other client's change to the conflicting attribute(s).
-///
-/// Borrow discipline: the CSN adoption takes a short-lived `borrow_mut` that drops
-/// before `do_save` is called; `do_save` itself plans under a borrow, drops it
-/// before any `exec_view_focused`, and re-borrows to submit.
-fn force_overwrite(
-    prog: &mut Program,
-    state: &Shared,
-    quit_after: bool,
-    fresh_csn: Option<String>,
-) {
-    {
-        let mut st = state.borrow_mut();
-        if let Some(f) = st.edit_form.as_mut() {
-            f.baseline_csn = fresh_csn;
-        }
-    }
-    let _ = do_save(prog, state, None, quit_after);
 }
 
 /// True when the form has a fan-out (membership) field whose current value set
@@ -1536,6 +1542,19 @@ mod tests {
             attrs.get("userPassword"),
             Some(&vec!["{SSHA}realhash".to_string()])
         );
+    }
+
+    /// `[server] read_only = true` (or an anonymous bind) refuses every write
+    /// command with a status line; a writable session lets them all through.
+    #[test]
+    fn read_only_refuses_the_write_commands() {
+        for cmd in [SAVE, CREATE, STARTUP, COPY, ACTIVATE] {
+            assert!(read_only_refusal(cmd, true).is_some(), "{cmd:?} refused");
+            assert_eq!(read_only_refusal(cmd, false), None, "{cmd:?} allowed");
+        }
+        for cmd in [RELOAD, CANCEL_EDIT, REQUEST_QUIT, SHOW_ERROR, GUARD_NAV] {
+            assert_eq!(read_only_refusal(cmd, true), None, "{cmd:?} allowed");
+        }
     }
 
     #[test]

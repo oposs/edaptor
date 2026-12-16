@@ -70,6 +70,10 @@ pub struct ConflictPrompt {
     /// chooses Overwrite (never before — a premature adopt would let the next plain
     /// save silently clobber the other client's change).
     pub fresh_csn: Option<String>,
+    /// The entry's fresh values learned on re-read. Overwrite adopts them as the
+    /// baseline, so the resubmit replaces the other client's values with ours
+    /// instead of adding ours next to theirs.
+    pub fresh_values: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// The result of a conflict re-read: (fresh per-attribute values, the attribute
@@ -97,6 +101,14 @@ pub fn attrs_overlap(ours: &[&str], theirs: &[&str]) -> bool {
 /// the operator DID edit keep their edited `values` (in the disjoint case the fresh
 /// value equals the old baseline, so the baseline overwrite is a no-op there), so
 /// only the operator's edits still diff. `entryCSN` is skipped (it is not a field).
+/// Attributes only the server writes: `entryCSN` and the meta block
+/// (createTimestamp, modifyTimestamp, …). They change with every write and the
+/// form holds the timestamps formatted for display, so comparing them with a
+/// raw re-read would report a change the other client never made.
+fn server_maintained(attr: &str) -> bool {
+    attr.eq_ignore_ascii_case("entryCSN") || crate::workflows::form_model::is_meta_attr(attr)
+}
+
 fn rebase_baselines(form: &mut EditForm, fresh: &std::collections::BTreeMap<String, Vec<String>>) {
     let dirty: std::collections::HashSet<String> = form
         .dirty_labels()
@@ -104,7 +116,7 @@ fn rebase_baselines(form: &mut EditForm, fresh: &std::collections::BTreeMap<Stri
         .map(|l| l.to_ascii_lowercase())
         .collect();
     for f in form.fields.iter_mut() {
-        if f.label.eq_ignore_ascii_case("entryCSN") {
+        if server_maintained(&f.label) {
             continue;
         }
         let fresh_vals = fresh
@@ -1133,7 +1145,7 @@ impl UiState {
         };
         form.fields
             .iter()
-            .filter(|f| !f.label.eq_ignore_ascii_case("entryCSN"))
+            .filter(|f| !server_maintained(&f.label))
             .filter_map(|f| {
                 let fresh_vals = fresh
                     .iter()
@@ -1174,10 +1186,7 @@ impl UiState {
                 if !attrs_overlap(&ours_refs, &theirs_refs) {
                     // Disjoint → rebase silently: adopt the fresh CSN, fold the other
                     // client's changes into untouched fields, and resubmit our edit.
-                    if let Some(f) = self.edit_form.as_mut() {
-                        f.baseline_csn = fresh_csn;
-                        rebase_baselines(f, &fresh_values);
-                    }
+                    self.adopt_server_version(fresh_csn, &fresh_values);
                     self.resubmit_save(quit_after);
                 } else {
                     self.last_conflict = Some(ConflictPrompt {
@@ -1191,6 +1200,7 @@ impl UiState {
                         ),
                         quit_after,
                         fresh_csn,
+                        fresh_values,
                     });
                     out.error = true;
                 }
@@ -1205,6 +1215,23 @@ impl UiState {
             }
         }
         out
+    }
+
+    /// Make the open form a fresh edit of the server's current version: assert
+    /// `fresh_csn` from now on, take `fresh` as every field's baseline, and fold
+    /// the server's values into the fields the operator did not edit. The edited
+    /// fields keep the operator's values, so the next save writes exactly those
+    /// over whatever the other client stored. Used by the silent disjoint rebase
+    /// and by the conflict dialog's Overwrite.
+    pub fn adopt_server_version(
+        &mut self,
+        fresh_csn: Option<String>,
+        fresh: &std::collections::BTreeMap<String, Vec<String>>,
+    ) {
+        if let Some(f) = self.edit_form.as_mut() {
+            f.baseline_csn = fresh_csn;
+            rebase_baselines(f, fresh);
+        }
     }
 
     /// Re-run the save prepare + submit against the current (rebased) form, silently
@@ -1883,6 +1910,8 @@ pub(crate) fn bootstrap(config: Config, password: String) -> Result<UiState> {
     let inputs = crate::detect::load::ProfileInputs::from_config(&config);
     let tree_rules = crate::config::tree_label::compile_tree_rules(&config.tree);
     let connection_encrypted = config.is_encrypted();
+    // `[server] read_only = true` or an anonymous bind (spec §5.8).
+    let read_only = config.is_read_only();
     let samba_from_config = samba_info_from_config(&config);
     let worker = WorkerHandle::spawn(config, password)?;
     // Schema first: detection needs it, and every derived table below is
@@ -1961,7 +1990,7 @@ pub(crate) fn bootstrap(config: Config, password: String) -> Result<UiState> {
         resolve_flow: ResolveFlow::new(),
         lookup_cache: std::collections::HashMap::new(),
         search_truncated: false,
-        read_only: false,
+        read_only,
         status: String::new(),
         startup_notice,
         form_needs_render: false,
@@ -4675,6 +4704,46 @@ mod write_routing_tests {
         }
     }
 
+    /// The server-maintained meta fields hold the timestamp as shown
+    /// ("2026-12-08 11:30:43"), the re-read returns it raw ("20261208113043Z"),
+    /// and modifyTimestamp/modifiersName change on every write. None of them is
+    /// a change the other client made, so none may be listed as conflicting, and
+    /// a rebase must leave their display values alone.
+    #[test]
+    fn server_maintained_attrs_are_not_conflicts() {
+        let mut st = empty_state();
+        let mut form = form_cn_dirty_desc_clean();
+        let mut meta = form.fields[1].clone();
+        meta.label = "createTimestamp".into();
+        meta.editable = false;
+        meta.values = vec!["2026-12-08 11:30:43".into()];
+        meta.baseline = meta.values.clone();
+        let mut modified = meta.clone();
+        modified.label = "modifyTimestamp".into();
+        form.fields.push(meta);
+        form.fields.push(modified);
+        st.edit_form = Some(form);
+        let mut fresh: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        fresh.insert("cn".into(), vec!["theircn".into()]);
+        fresh.insert("description".into(), vec!["olddesc".into()]);
+        fresh.insert("createTimestamp".into(), vec!["20261208113043Z".into()]);
+        fresh.insert("modifyTimestamp".into(), vec!["20261215161539Z".into()]);
+
+        assert_eq!(
+            st.attrs_changed_since_baseline(&fresh),
+            vec!["cn".to_string()]
+        );
+
+        st.adopt_server_version(Some("csn-2".into()), &fresh);
+        let form = st.edit_form.as_ref().unwrap();
+        let ct = form
+            .fields
+            .iter()
+            .find(|f| f.label == "createTimestamp")
+            .unwrap();
+        assert_eq!(ct.values, vec!["2026-12-08 11:30:43".to_string()]);
+    }
+
     #[test]
     fn conflict_overlap_stashes_prompt_without_resubmit() {
         // The other client changed `cn` — which we are ALSO editing → overlap.
@@ -4700,6 +4769,19 @@ mod write_routing_tests {
         assert_eq!(c.dn, "cn=a,dc=x");
         assert_eq!(c.fresh_csn.as_deref(), Some("csn-2"));
         assert!(c.text.contains("cn"), "prompt names the conflicting attr");
+
+        // Overwrite: the server's version becomes the baseline, so the resubmit
+        // REPLACES their cn with ours rather than adding ours next to theirs.
+        st.adopt_server_version(c.fresh_csn, &c.fresh_values);
+        let form = st.edit_form.as_ref().unwrap();
+        assert_eq!(form.baseline_csn.as_deref(), Some("csn-2"));
+        let cn = form.fields.iter().find(|f| f.label == "cn").unwrap();
+        assert_eq!(
+            cn.baseline,
+            vec!["theircn".to_string()],
+            "their cn is the baseline"
+        );
+        assert_eq!(cn.values, vec!["newcn".to_string()], "our edit survives");
     }
 
     #[test]
