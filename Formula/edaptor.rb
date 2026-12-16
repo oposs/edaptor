@@ -6,35 +6,35 @@
 class Edaptor < Formula
   desc "Schema-driven terminal editor for OpenLDAP directories"
   homepage "https://github.com/oposs/edaptor"
-  version "1.10.0"
+  version "1.11.0"
   license "MIT"
 
   # BOTTLE-START
   bottle do
-    root_url "https://github.com/oposs/edaptor/releases/download/v1.10.0"
-    sha256 cellar: :any_skip_relocation, arm64_big_sur: "48ae8cc68940b24204360aaf7871350b15cf0b64a9d5dc219239286f8441e0b0"
+    root_url "https://github.com/oposs/edaptor/releases/download/v1.11.0"
+    sha256 cellar: :any_skip_relocation, arm64_big_sur: "71e284eb71ab3c334fbeb3973577a334112e1ef6db6e2f603c0ee6a9eceffe37"
   end
   # BOTTLE-END
 
   on_macos do
     on_arm do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-aarch64-apple-darwin.tar.gz"
-      sha256 "f1fe6491cfd60b3c843d7c640b7ae8cf800da391bffa0e19ebe5e3f179646a0c" # mac-arm
+      sha256 "6b70570ad00a0bbf499dadffff9011f536c959162bf8b4a79f7430b725f6ca0d" # mac-arm
     end
     on_intel do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-x86_64-apple-darwin.tar.gz"
-      sha256 "82a956b91450ee4b4ab9f36359682d3a83237d865be5fdd5909927479b8339d8" # mac-x86
+      sha256 "1471ec081927b80358c499370dd4c63f85ea046b1d7f2e89546128a65c3ea354" # mac-x86
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "f73192fc3a7aa1cbb9351e37746ebb72ac864de4ebdf04ab2a001b9efc32a9e7" # linux-x86
+      sha256 "5fc76ac52b6c322902dee5393e1245e36944a077e2fe781e203015bf061ae908" # linux-x86
     end
     on_arm do
       url "https://github.com/oposs/edaptor/releases/download/v#{version}/edaptor-#{version}-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "6dc30c7510a726e3229cb8c81f71aa71b095d71a7d1ea0e9d769063301cfc0ac" # linux-arm
+      sha256 "efd1ed61edac9b3d50f9df3cd43a2c0001bd2f1b8b3a1a396c2ba9a54c42ad46" # linux-arm
     end
   end
 

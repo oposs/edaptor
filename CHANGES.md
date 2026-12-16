@@ -7,12 +7,20 @@ All notable changes to eDAPtor are documented here. The format follows
 ## [Unreleased]
 
 ### New
-- **Alt+D (File → Delete) deletes the entry open in the form, after a confirmation dialog that lists the groups it is also removed from.** Its `member`, `uniqueMember` or `memberUid` values in those groups are removed in the same change, and a companion such as a user-private group can be deleted along with it (ticked when nobody else is in it). An entry that still has children, or that another client changed after it was read, is not deleted.
-- **Alt+C (File → Cancel edits) throws away unsaved changes in the entry form.** The entry is read from the server again, so edited values, added or removed object classes and the fields they brought in go back to what the directory holds. In a new-entry form, Alt+C closes the form without writing anything.
 
 ### Changed
 
 ### Fixed
+
+## 1.11.0 - 2026-12-16
+
+### New
+
+- **Alt+D (File → Delete) deletes the entry open in the form, after a confirmation dialog that lists the groups it is also removed from.** Its `member`, `uniqueMember` or `memberUid` values in those groups are removed in the same change, and a companion such as a user-private group can be deleted along with it (ticked when nobody else is in it). An entry that still has children, or that another client changed after it was read, is not deleted.
+- **Alt+C (File → Cancel edits) throws away unsaved changes in the entry form.** The entry is read from the server again, so edited values, added or removed object classes and the fields they brought in go back to what the directory holds. In a new-entry form, Alt+C closes the form without writing anything.
+
+### Fixed
+
 - **`read_only = true` in `[server]`, and an anonymous bind, did not make the session read-only.** Fields could be edited, and New, Copy, Save and Delete wrote to the directory. These actions and the field editors are now refused with a status-line message such as "Read-only session: cannot save."
 - **The "Overwrite" and "Cancel" buttons of the "Entry changed" dialog did nothing, and Escape discarded the edits like "Reload".** Overwrite now saves your values in place of the values the other client stored, and Cancel and Escape keep the form as it was. The "Overwrite" button label is no longer cut to "Overwrit".
 - **An empty container could not be opened from the entry list.** Its `‹self›` row stayed highlighted while the form kept showing the entry opened before. Enter or a double-click on a row in the entry list now opens it.
